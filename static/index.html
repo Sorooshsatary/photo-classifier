@@ -23,6 +23,7 @@
 
     <nav class="tabs" role="tablist">
       <button class="tab on" data-tab="comp" type="button">مسابقه</button>
+      <button class="tab" data-tab="run" type="button">اجرای تست</button>
       <button class="tab" data-tab="seed" type="button">قرعه</button>
       <button class="tab" data-tab="train" type="button">آموزش مدل</button>
       <button class="tab" data-tab="test" type="button">تست و برچسب</button>
@@ -85,6 +86,7 @@
         <div class="row" style="justify-content:flex-start">
           <select id="detail-group"></select>
           <button id="detail-btn" class="ghost-btn" type="button">نمایش دارایی</button>
+          <button id="delete-group-btn" class="ghost-btn" type="button">حذف این تیم</button>
         </div>
         <p class="summary" id="detail-summary"></p>
         <div class="sheet-wrap">
@@ -111,6 +113,30 @@
         </div>
         <p class="summary" id="comp-test-summary">مدل گروه فقط از عکس‌هایی که آن گروه خریده آموزش می‌بیند.</p>
         <div class="results" id="comp-test-results"></div>
+      </section>
+
+      <section id="panel-run" class="panel">
+        <h2 class="comp-h">اجرای تست یک تیم</h2>
+        <p class="summary">تیم را انتخاب کن؛ مدل فقط با عکس‌هایی که همان تیم خریده آموزش می‌بیند و بعد هر ۶۰ عکس تست روی آن اجرا می‌شود.</p>
+        <div class="row" style="justify-content:flex-start">
+          <select id="run-group"></select>
+          <label>دور آموزش
+            <input id="run-epochs" type="range" min="3" max="40" value="12" />
+            <b id="run-epochs-val">۱۲</b>
+          </label>
+          <button id="run-btn" class="primary" type="button">آموزش مدل تیم و اجرای تست</button>
+        </div>
+        <p class="summary" id="run-dataset">هنوز تیمی انتخاب نشده.</p>
+        <div class="progress-wrap">
+          <div class="bar"><i id="run-progress" style="width:0%"></i></div>
+          <p id="run-log">آماده‌ای؟ تیم را انتخاب کن و دکمه را بزن.</p>
+        </div>
+        <p class="summary" id="run-summary"></p>
+        <div class="results" id="run-results"></div>
+        <h2 class="comp-h">تست‌های قبلی این تیم</h2>
+        <div class="sheet-wrap">
+          <table class="sheet-table" id="run-history" dir="rtl"></table>
+        </div>
       </section>
 
       <section id="panel-seed" class="panel">

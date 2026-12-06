@@ -30,6 +30,8 @@ ALL_PHOTO = ROOT / "all-photo"
 TEST_DIR = ROOT / "test"
 GROUP_DATASET = ROOT / "dataset_groups"
 DB_PATH = DATA_DIR / "competition.db"
+# تیم‌های حذف‌شده در جدول deleted_groups در همین SQLite ثبت می‌شوند تا با
+# ری‌استارت سرور دوباره ساخته نشوند.
 
 DEFAULT_SETTINGS = {
     "starting_capital": "1000",
@@ -108,6 +110,8 @@ def init_db() -> None:
                 group_id TEXT, model TEXT NOT NULL, total INTEGER NOT NULL,
                 avg_confidence REAL, counts TEXT NOT NULL DEFAULT '{}',
                 accuracy REAL, created_at TEXT NOT NULL);
+            CREATE TABLE IF NOT EXISTS deleted_groups (
+                id TEXT PRIMARY KEY, deleted_at TEXT NOT NULL);
             """
         )
         for key, value in DEFAULT_SETTINGS.items():
@@ -143,11 +147,55 @@ def set_settings(**kwargs) -> dict:
     return get_settings()
 
 
+def _migrate_deleted_groups_file() -> None:
+    """مهاجرت یک‌باره از فایل قدیمی data/deleted_groups.json به جدول SQLite."""
+    old_file = DATA_DIR / "deleted_groups.json"
+    if not old_file.exists():
+        return
+    try:
+        data = json.loads(old_file.read_text(encoding="utf-8"))
+    except ValueError:
+        data = None
+    if isinstance(data, dict):
+        data = data.get("deleted_groups", [])
+    ids = {str(g).strip() for g in (data or []) if str(g).strip()}
+    if ids:
+        with _lock, _connect() as conn:
+            for gid in ids:
+                conn.execute(
+                    "INSERT OR IGNORE INTO deleted_groups(id, deleted_at) "
+                    "VALUES(?, ?)", (gid, _now()))
+    old_file.unlink(missing_ok=True)
+
+
+def _load_deleted_groups() -> set:
+    init_db()
+    _migrate_deleted_groups_file()
+    with _connect() as conn:
+        rows = conn.execute("SELECT id FROM deleted_groups").fetchall()
+    return {r["id"] for r in rows}
+
+
+def _save_deleted_groups(deleted: set) -> None:
+    init_db()
+    with _lock, _connect() as conn:
+        conn.execute("DELETE FROM deleted_groups")
+        for gid in sorted(deleted):
+            conn.execute(
+                "INSERT INTO deleted_groups(id, deleted_at) VALUES(?, ?)",
+                (gid, _now()))
+
+
 def ensure_group(group_id: str, name: str | None = None) -> dict:
     init_db()
     group_id = str(group_id).strip()
     if not group_id:
         raise ValueError("شناسه گروه خالی است.")
+    # ساخت دوبارهٔ یک تیم حذف‌شده یعنی برگرداندنش: از لیست حذف‌شده‌ها درمی‌آید.
+    deleted = _load_deleted_groups()
+    if group_id in deleted:
+        deleted.discard(group_id)
+        _save_deleted_groups(deleted)
     settings = get_settings()
     with _lock, _connect() as conn:
         row = conn.execute("SELECT * FROM groups WHERE id=?", (group_id,)).fetchone()
@@ -163,8 +211,37 @@ def ensure_group(group_id: str, name: str | None = None) -> dict:
 
 
 def ensure_groups(group_ids) -> None:
+    # تیم‌های حذف‌شده با ری‌استارت سرور دوباره ساخته نمی‌شوند.
+    deleted = _load_deleted_groups()
     for gid in group_ids:
+        if str(gid).strip() in deleted:
+            continue
         ensure_group(gid)
+
+
+def delete_group(group_id: str) -> dict:
+    """حذف یک تیم. فقط وقتی ممکن است که تیم هیچ عکسی نداشته باشد؛
+    در غیر این صورت اول باید عکس‌هایش را به بانک پس بدهد."""
+    init_db()
+    group_id = str(group_id).strip()
+    if not group_id:
+        raise ValueError("شناسه گروه خالی است.")
+    with _lock, _connect() as conn:
+        _group_row(conn, group_id)
+        owned = conn.execute(
+            "SELECT COUNT(*) FROM photos WHERE owner=?", (group_id,)
+        ).fetchone()[0]
+        if owned:
+            raise ValueError(
+                f"این تیم هنوز {owned} عکس دارد؛ اول عکس‌هایش را به بانک پس بده.")
+        conn.execute("DELETE FROM test_runs WHERE group_id=?", (group_id,))
+        conn.execute("DELETE FROM groups WHERE id=?", (group_id,))
+    # ثبت در فایل حذف‌شده‌ها تا با ری‌استارت سرور دوباره ساخته نشود.
+    deleted = _load_deleted_groups()
+    deleted.add(group_id)
+    _save_deleted_groups(deleted)
+    shutil.rmtree(GROUP_DATASET / group_id, ignore_errors=True)
+    return {"deleted": group_id}
 
 
 def _group_row(conn, group_id: str):

@@ -298,6 +298,16 @@ def competition_create_group(group_id: str = Form(...), name: str = Form(""),
         raise HTTPException(400, str(exc))
 
 
+@app.delete("/api/competition/groups/{group_id}")
+def competition_delete_group(group_id: str) -> dict:
+    try:
+        out = competition.delete_group(group_id)
+    except ValueError as exc:
+        raise HTTPException(400, str(exc))
+    shutil.rmtree(MODELS / f"group_{group_id}", ignore_errors=True)
+    return out
+
+
 @app.post("/api/competition/settings")
 def competition_settings(starting_capital: float | None = Form(None),
                          default_photo_price: float | None = Form(None),
@@ -389,6 +399,32 @@ def competition_train_group(group_id: str, epochs: int = Form(12),
 
     threading.Thread(target=work, daemon=True).start()
     return {"group": group_id, "train": state}
+
+
+@app.get("/api/competition/train/{group_id}/status")
+def competition_train_status(group_id: str) -> dict:
+    state = group_train_states.get(group_id)
+    if not state:
+        return {"group": group_id, "running": False, "epoch": 0, "total": 0,
+                "message": "هنوز آموزشی شروع نشده.", "error": None,
+                "done": False, "metrics": None}
+    return {"group": group_id, **state}
+
+
+@app.get("/api/competition/groups/{group_id}/dataset")
+def competition_group_dataset(group_id: str) -> dict:
+    root = GROUP_DATASET / group_id
+    classes = classifier.class_names
+    per_class = []
+    for i, name in enumerate(classes):
+        files = list_images(root / f"class_{i}") if root.exists() else []
+        per_class.append({"index": i, "name": name, "count": len(files)})
+    total = sum(c["count"] for c in per_class)
+    ready = all(c["count"] >= 1 for c in per_class)
+    return {"group": group_id, "classes": per_class, "total": total,
+            "ready": ready,
+            "message": "آماده آموزش است." if ready else
+            "برای آموزش، هر دسته حداقل ۱ عکس خریده‌شده لازم دارد."}
 
 
 @app.post("/api/competition/test-folder")

@@ -159,14 +159,14 @@ class ImageClassifier:
         dataset = datasets.ImageFolder(str(dataset_root), transform=transform)
         if len(dataset.classes) != 3:
             raise ValueError("باید دقیقاً ۳ دسته عکس داشته باشی.")
-        if len(dataset) < 6:
-            raise ValueError("حداقل ۲ عکس در هر دسته لازم است.")
+        if len(dataset) < 3:
+            raise ValueError("حداقل ۱ عکس در هر دسته لازم است.")
 
         counts = [0, 0, 0]
         for _, label in dataset.samples:
             counts[label] += 1
-        if min(counts) < 2:
-            raise ValueError("حداقل ۲ عکس در هر دسته لازم است.")
+        if min(counts) < 1:
+            raise ValueError("حداقل ۱ عکس در هر دسته لازم است.")
 
         weights = [1.0 / counts[label] for _, label in dataset.samples]
         sampler = WeightedRandomSampler(weights, num_samples=len(dataset), replacement=True)

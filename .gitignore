@@ -9,8 +9,6 @@ dataset_groups/
 models/
 userdata/
 data/
-all-photo/
-test/
 sheet_config.json
 ~$*.xlsx
 *.pt

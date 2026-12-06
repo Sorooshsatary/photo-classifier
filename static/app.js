@@ -402,6 +402,8 @@ async function loadCompetition() {
   $("#buy-group").innerHTML = opts;
   $("#detail-group").innerHTML = opts;
   $("#test-group").innerHTML = `<option value="">مدل سراسری</option>` + opts;
+  $("#run-group").innerHTML = opts;
+  if (state.compGroups.length) showRunDataset();
   $("#buy-class").innerHTML = (data.classes || []).map((n, i) => `<option value="${i}">${escapeHtml(n)}</option>`).join("");
   renderLeaderboard();
   const photos = await api("/api/competition/photos");
@@ -497,6 +499,17 @@ $("#rescan-btn").addEventListener("click", async () => { await api("/api/competi
 $("#buy-btn").addEventListener("click", () => doBuyOrSell("buy"));
 $("#sell-btn").addEventListener("click", () => doBuyOrSell("sell"));
 $("#detail-btn").addEventListener("click", showGroupDetail);
+$("#delete-group-btn").addEventListener("click", async () => {
+  const id = $("#detail-group").value;
+  if (!id) return;
+  if (!confirm(`تیم «${id}» حذف شود؟ این کار برگشت‌ناپذیر است. تیمی که عکس دارد اول باید عکس‌هایش را به بانک پس بدهد.`)) return;
+  try {
+    await api(`/api/competition/groups/${encodeURIComponent(id)}`, { method: "DELETE" });
+    $("#detail-summary").textContent = `تیم ${id} حذف شد.`;
+    $("#detail-table").innerHTML = "";
+    await loadCompetition();
+  } catch (ex) { alert(ex.message); }
+});
 $("#photo-search").addEventListener("input", (e) => { state.photoSearch = e.target.value; renderPhotos(); });
 $("#train-group-btn").addEventListener("click", async () => {
   const id = $("#test-group").value;
@@ -519,4 +532,86 @@ $("#test-folder-btn").addEventListener("click", async () => {
     </article>`).join("");
     await loadCompetition();
   } catch (ex) { alert(ex.message); }
+});
+
+// ---------------- اجرای تست یک تیم ----------------
+async function showRunDataset() {
+  const id = $("#run-group").value;
+  if (!id) return;
+  try {
+    const d = await api(`/api/competition/groups/${encodeURIComponent(id)}/dataset`);
+    $("#run-dataset").textContent =
+      `${id} · ${d.classes.map((c) => `${escapeHtml(c.name)}: ${toFa(c.count)} عکس`).join(" · ")} · مجموع ${toFa(d.total)} عکس — ${d.message}`;
+  } catch (ex) {
+    $("#run-dataset").textContent = ex.message;
+  }
+  renderRunHistory();
+}
+
+async function renderRunHistory() {
+  const id = $("#run-group").value;
+  const data = await api("/api/competition/test-runs");
+  const items = (data.items || []).filter((r) => !id || r.group_id === id);
+  $("#run-history").innerHTML = `
+    <thead><tr><th>تاریخ</th><th>مدل</th><th>دقت</th><th>درست / دارای برچسب</th></tr></thead>
+    <tbody>${items.map((r) => `<tr>
+      <td>${escapeHtml((r.created_at || "").slice(0, 19))}</td>
+      <td>${escapeHtml(r.model || "")}</td>
+      <td>${r.accuracy == null ? "—" : toFa(Math.round(r.accuracy * 100)) + "٪"}</td>
+      <td>${toFa(r.correct || 0)} / ${toFa(r.scored || 0)}</td>
+    </tr>`).join("") || `<tr><td colspan="4">هنوز تستی برای این تیم ثبت نشده.</td></tr>`}</tbody>`;
+}
+
+$("#run-epochs").addEventListener("input", (e) => { $("#run-epochs-val").textContent = toFa(e.target.value); });
+$("#run-group").addEventListener("change", showRunDataset);
+$("#run-btn").addEventListener("click", async () => {
+  const id = $("#run-group").value;
+  if (!id) { alert("اول یک تیم انتخاب کن."); return; }
+  const btn = $("#run-btn");
+  btn.disabled = true;
+  $("#run-results").innerHTML = "";
+  $("#run-summary").textContent = "";
+  const setProgress = (pct, msg) => {
+    $("#run-progress").style.width = `${Math.max(0, Math.min(100, pct))}%`;
+    $("#run-log").textContent = msg;
+  };
+  try {
+    const body = new FormData();
+    body.append("epochs", $("#run-epochs").value);
+    body.append("batch_size", "8");
+    await api(`/api/competition/train/${encodeURIComponent(id)}`, { method: "POST", body });
+    const epochs = Number($("#run-epochs").value);
+    let st = null;
+    for (let i = 0; i < 600; i++) {
+      await new Promise((r) => setTimeout(r, 2000));
+      st = await api(`/api/competition/train/${encodeURIComponent(id)}/status`);
+      setProgress(st.total ? (st.epoch / st.total) * 90 : 10, `در حال آموزش مدل ${id}... ${st.message}`);
+      if (!st.running) break;
+    }
+    if (!st || st.error) throw new Error(st?.error || "آموزش تمام نشد.");
+    if (!st.done) throw new Error("آموزش در زمان مورد انتظار تمام نشد؛ دوباره تلاش کن.");
+    setProgress(92, "آموزش تمام شد؛ در حال اجرای تست‌ها...");
+    const tBody = new FormData();
+    tBody.append("group_id", id);
+    const data = await api("/api/competition/test-folder", { method: "POST", body: tBody });
+    setProgress(100, "تمام شد.");
+    const acc = data.accuracy == null ? "" : ` · دقت ${toFa(Math.round(data.accuracy * 100))}٪ روی ${toFa(data.scored)} عکس دارای برچسب واقعی (${toFa(data.correct)} درست)`;
+    $("#run-summary").textContent = `${data.model} · ${toFa(data.results.length)} عکس تست${acc}`;
+    $("#run-results").innerHTML = data.results.map((item) => {
+      const ok = item.truth != null && item.index === item.truth;
+      const truth = item.truth == null ? "؟" : escapeHtml(data.classes[item.truth]);
+      return `<article class="result">
+        <img src="${item.thumb || ""}" alt="" />
+        <div class="meta"><b>${item.label} · ${toFa(Math.round(item.confidence * 100))}٪</b>
+        <div>عکس ${item.number == null ? "؟" : toFa(item.number)} · برچسب واقعی: ${truth} ${item.truth != null ? (ok ? "✅" : "❌") : ""}</div></div>
+      </article>`;
+    }).join("");
+    await loadCompetition();
+    renderRunHistory();
+  } catch (ex) {
+    setProgress(0, ex.message);
+    alert(ex.message);
+  } finally {
+    btn.disabled = false;
+  }
 });
