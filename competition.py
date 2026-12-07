@@ -251,8 +251,25 @@ def _group_row(conn, group_id: str):
     return row
 
 
+def class_for_number(number: int) -> int | None:
+    """دسته واقعی عکس از روی شماره‌اش: ۱–۴۰ روباه (۰)، ۴۱–۸۰ راکون (۱)، ۸۱–۱۲۰ پاندای قرمز (۲)."""
+    if 1 <= number <= 40:
+        return 0
+    if 41 <= number <= 80:
+        return 1
+    if 81 <= number <= 120:
+        return 2
+    return None
+
+
 def rescan_photos() -> dict:
-    """all-photo/ را اسکن کن؛ عکس جدید را با قیمت پیش‌فرض اضافه کن."""
+    """all-photo/ را اسکن کن؛ عکس جدید را با قیمت پیش‌فرض اضافه کن.
+
+    دسته هر عکس از روی شماره‌اش حساب می‌شود، پس عکس‌های قدیمی که با
+    دسته پیش‌فرض ۰ ثبت شده‌اند هم اینجا اصلاح می‌شوند. اگر عکس فروخته‌شده‌ای
+    دسته‌اش عوض شد، کپی‌هایش در پوشه‌های دیتاست هم به دسته درست منتقل می‌شوند
+    تا فروش برگشتی بعدی از جای درست پاکشان کند.
+    """
     init_db()
     settings = get_settings()
     ALL_PHOTO.mkdir(parents=True, exist_ok=True)
@@ -265,20 +282,36 @@ def rescan_photos() -> dict:
                 skipped += 1
                 continue
             rel = path.relative_to(ALL_PHOTO).as_posix()
+            cls = class_for_number(number)
             row = conn.execute("SELECT * FROM photos WHERE number=?", (number,)).fetchone()
             if row is None:
                 conn.execute(
-                    "INSERT INTO photos(number, filename, rel_path, price) "
-                    "VALUES(?, ?, ?, ?)",
-                    (number, path.name, rel, settings["default_photo_price"]),
+                    "INSERT INTO photos(number, filename, rel_path, price, class_index) "
+                    "VALUES(?, ?, ?, ?, ?)",
+                    (number, path.name, rel, settings["default_photo_price"],
+                     cls if cls is not None else 0),
                 )
                 added += 1
-            elif row["filename"] != path.name or row["rel_path"] != rel:
-                conn.execute(
-                    "UPDATE photos SET filename=?, rel_path=? WHERE number=?",
-                    (path.name, rel, number),
-                )
-                updated += 1
+            else:
+                touched = False
+                if row["filename"] != path.name or row["rel_path"] != rel:
+                    conn.execute(
+                        "UPDATE photos SET filename=?, rel_path=? WHERE number=?",
+                        (path.name, rel, number),
+                    )
+                    touched = True
+                if cls is not None and int(row["class_index"]) != cls:
+                    if row["status"] == "sold" and row["owner"]:
+                        source = ALL_PHOTO / row["rel_path"]
+                        if source.is_file():
+                            _remove_from_datasets(row["owner"], number, int(row["class_index"]))
+                            _copy_to_datasets(row["owner"], number, source, cls)
+                    conn.execute(
+                        "UPDATE photos SET class_index=? WHERE number=?", (cls, number)
+                    )
+                    touched = True
+                if touched:
+                    updated += 1
     total = len(list_images(ALL_PHOTO))
     return {"added": added, "updated": updated, "skipped_no_number": skipped,
             "files_in_folder": total}

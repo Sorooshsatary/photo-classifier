@@ -496,6 +496,29 @@ async function showGroupDetail() {
     </tr>`).join("") || `<tr><td colspan="4">این گروه هنوز عکسی ندارد.</td></tr>`}</tbody>`;
 }
 
+// دسته عکس‌ها از روی شماره‌شان: ۱–۴۰ دسته ۱، ۴۱–۸۰ دسته ۲، ۸۱–۱۲۰ دسته ۳.
+// اگر همه شماره‌های نوشته‌شده یک دسته باشند، همان دسته برمی‌گردد.
+function numbersClass(text) {
+  const nums = [];
+  for (const part of String(text || "").split(",")) {
+    const p = part.trim();
+    if (!p) continue;
+    const m = p.match(/^(\d+)\s*-\s*(\d+)$/);
+    if (m) {
+      const a = parseInt(m[1], 10), b = parseInt(m[2], 10);
+      for (let n = Math.min(a, b); n <= Math.max(a, b); n++) nums.push(n);
+    } else if (/^\d+$/.test(p)) {
+      nums.push(parseInt(p, 10));
+    } else {
+      return null;
+    }
+  }
+  if (!nums.length) return null;
+  const cls = nums.map((n) => (n >= 1 && n <= 40 ? 0 : n >= 41 && n <= 80 ? 1 : n >= 81 && n <= 120 ? 2 : null));
+  if (cls.includes(null)) return null;
+  return cls.every((c) => c === cls[0]) ? cls[0] : null;
+}
+
 async function doBuyOrSell(kind) {
   const err = $("#buy-error");
   err.hidden = true;
@@ -532,6 +555,10 @@ $("#save-settings").addEventListener("click", async () => {
 $("#rescan-btn").addEventListener("click", async () => { await api("/api/competition/rescan", { method: "POST" }); await loadCompetition(); });
 $("#buy-btn").addEventListener("click", () => doBuyOrSell("buy"));
 $("#sell-btn").addEventListener("click", () => doBuyOrSell("sell"));
+$("#buy-numbers").addEventListener("input", (e) => {
+  const c = numbersClass(e.target.value);
+  if (c !== null) $("#buy-class").value = String(c);
+});
 $("#detail-btn").addEventListener("click", showGroupDetail);
 $("#delete-group-btn").addEventListener("click", async () => {
   const id = $("#detail-group").value;
