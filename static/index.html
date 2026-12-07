@@ -26,8 +26,14 @@
     </div>
 
     <nav class="tabs" role="tablist">
-      <button class="tab on" data-tab="comp" type="button">مسابقه</button>
+      <button class="tab on" data-tab="leader" type="button">جدول امتیاز</button>
+      <button class="tab" data-tab="bought" type="button">جدول عکس‌های خریده‌شده</button>
+      <button class="tab" data-tab="buy" type="button">ثبت خرید</button>
+      <button class="tab" data-tab="photos" type="button">مجموعه عکس‌ها</button>
+      <button class="tab" data-tab="testset" type="button">مجموعه تست</button>
       <button class="tab" data-tab="run" type="button">اجرای تست</button>
+      <button class="tab" data-tab="ledger" type="button">دفتر خرید و فروش</button>
+      <button class="tab" data-tab="teams" type="button">تیم‌ها و تنظیمات</button>
       <button class="tab" data-tab="seed" type="button">قرعه</button>
       <button class="tab" data-tab="train" type="button">آموزش مدل</button>
       <button class="tab" data-tab="test" type="button">تست و برچسب</button>
@@ -35,7 +41,72 @@
     </nav>
 
     <main>
-      <section id="panel-comp" class="panel on">
+      <section id="panel-leader" class="panel on">
+        <div class="sheet-toolbar"><input id="leader-search" type="text" placeholder="جستجوی تیم..." /></div>
+        <div class="leader-list" id="leader-table"></div>
+      </section>
+
+      <section id="panel-bought" class="panel">
+        <div class="sheet-toolbar">
+          <input id="bought-search" type="search" placeholder="جستجو: شماره عکس، مالک..." />
+        </div>
+        <div class="sheet-wrap">
+          <table class="sheet-table" id="bought-table" dir="rtl"></table>
+        </div>
+      </section>
+
+      <section id="panel-buy" class="panel">
+        <div class="class-card" style="min-height:0;max-width:640px">
+          <h2>ثبت خرید / فروش</h2>
+          <label class="comp-label">گروه
+            <select id="buy-group"></select>
+          </label>
+          <label class="comp-label">شماره عکس‌ها (مثلاً 5, 12-15)
+            <input id="buy-numbers" type="text" placeholder="5, 12-15" dir="ltr" style="text-align:left" />
+          </label>
+          <label class="comp-label">دسته عکس‌های خریده‌شده (برای آموزش مدل گروه)
+            <select id="buy-class"></select>
+          </label>
+          <label class="comp-label">قیمت هر عکس (خالی = قیمت ثبت‌شده عکس)
+            <input id="buy-price" type="number" min="0" step="1" placeholder="" />
+          </label>
+          <p class="error" id="buy-error" hidden></p>
+          <p class="summary" id="buy-msg"></p>
+          <div class="row">
+            <button id="buy-btn" class="primary" type="button">ثبت خرید</button>
+            <button id="sell-btn" class="ghost-btn" type="button">فروش برگشتی به بانک</button>
+          </div>
+        </div>
+      </section>
+
+      <section id="panel-photos" class="panel">
+        <div class="sheet-toolbar">
+          <input id="photo-search" type="search" placeholder="جستجو: شماره عکس، مالک..." />
+        </div>
+        <div class="sheet-wrap">
+          <table class="sheet-table" id="photo-table" dir="rtl"></table>
+        </div>
+      </section>
+
+      <section id="panel-testset" class="panel">
+        <div class="album-grid" id="testset-grid"></div>
+        <h2 class="comp-h">تست از پوشه test</h2>
+        <div class="row" style="justify-content:flex-start">
+          <select id="test-group"><option value="">مدل سراسری</option></select>
+          <button id="train-group-btn" class="ghost-btn" type="button">آموزش مدل گروه</button>
+          <button id="test-folder-btn" class="primary" type="button">تست پوشه test</button>
+        </div>
+        <p class="summary" id="comp-test-summary">مدل گروه فقط از عکس‌هایی که آن گروه خریده آموزش می‌بیند.</p>
+        <div class="results" id="comp-test-results"></div>
+      </section>
+
+      <section id="panel-ledger" class="panel">
+        <div class="sheet-wrap">
+          <table class="sheet-table" id="ledger-table" dir="rtl"></table>
+        </div>
+      </section>
+
+      <section id="panel-teams" class="panel">
         <div class="comp-grid">
           <div class="class-card" style="min-height:0">
             <h2>تنظیمات مسابقه</h2>
@@ -57,31 +128,23 @@
           </div>
 
           <div class="class-card" style="min-height:0">
-            <h2>ثبت خرید / فروش</h2>
-            <label class="comp-label">گروه
-              <select id="buy-group"></select>
+            <h2>ساخت تیم جدید</h2>
+            <label class="comp-label">شناسه تیم (انگلیسی، مثلاً boy-21)
+              <input id="new-team-id" type="text" placeholder="boy-21" dir="ltr" style="text-align:left" />
             </label>
-            <label class="comp-label">شماره عکس‌ها (مثلاً 5, 12-15)
-              <input id="buy-numbers" type="text" placeholder="5, 12-15" dir="ltr" style="text-align:left" />
+            <label class="comp-label">نام نمایشی (اختیاری)
+              <input id="new-team-name" type="text" placeholder="" />
             </label>
-            <label class="comp-label">دسته عکس‌های خریده‌شده (برای آموزش مدل گروه)
-              <select id="buy-class"></select>
+            <label class="comp-label">سرمایه شروع (خالی = پیش‌فرض)
+              <input id="new-team-capital" type="number" min="0" step="1" placeholder="" />
             </label>
-            <label class="comp-label">قیمت هر عکس (خالی = قیمت ثبت‌شده عکس)
-              <input id="buy-price" type="number" min="0" step="1" placeholder="" />
-            </label>
-            <p class="error" id="buy-error" hidden></p>
-            <p class="summary" id="buy-msg"></p>
+            <p class="error" id="new-team-error" hidden></p>
+            <p class="summary" id="new-team-msg"></p>
             <div class="row">
-              <button id="buy-btn" class="primary" type="button">ثبت خرید</button>
-              <button id="sell-btn" class="ghost-btn" type="button">فروش برگشتی به بانک</button>
+              <button id="create-team-btn" class="primary" type="button">ساخت تیم</button>
             </div>
           </div>
         </div>
-
-        <h2 class="comp-h">جدول امتیاز گروه‌ها</h2>
-        <div class="sheet-toolbar"><input id="leader-search" type="text" placeholder="جستجوی تیم..." /></div>
-        <div class="leader-list" id="leader-table"></div>
 
         <h2 class="comp-h">دارایی یک گروه</h2>
         <div class="row" style="justify-content:flex-start">
@@ -93,27 +156,6 @@
         <div class="sheet-wrap">
           <table class="sheet-table" id="detail-table" dir="rtl"></table>
         </div>
-        <h2 class="comp-h">دفتر خرید و فروش</h2>
-        <div class="sheet-wrap">
-          <table class="sheet-table" id="ledger-table" dir="rtl"></table>
-        </div>
-
-        <h2 class="comp-h">بازار عکس‌ها (all-photo)</h2>
-        <div class="sheet-toolbar">
-          <input id="photo-search" type="search" placeholder="جستجو: شماره عکس، مالک..." />
-        </div>
-        <div class="sheet-wrap">
-          <table class="sheet-table" id="photo-table" dir="rtl"></table>
-        </div>
-
-        <h2 class="comp-h">تست از پوشه test</h2>
-        <div class="row" style="justify-content:flex-start">
-          <select id="test-group"><option value="">مدل سراسری</option></select>
-          <button id="train-group-btn" class="ghost-btn" type="button">آموزش مدل گروه</button>
-          <button id="test-folder-btn" class="primary" type="button">تست پوشه test</button>
-        </div>
-        <p class="summary" id="comp-test-summary">مدل گروه فقط از عکس‌هایی که آن گروه خریده آموزش می‌بیند.</p>
-        <div class="results" id="comp-test-results"></div>
       </section>
 
       <section id="panel-run" class="panel">

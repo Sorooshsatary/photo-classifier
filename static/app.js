@@ -11,6 +11,8 @@ const state = {
   compGroups: [],
   photoSearch: "",
   leaderSearch: "",
+  boughtSearch: "",
+  testPhotos: [],
 };
 
 function isImage(file) {
@@ -416,6 +418,10 @@ async function loadCompetition() {
   const photos = await api("/api/competition/photos");
   state.compPhotos = photos.photos || [];
   renderPhotos();
+  renderBoughtPhotos();
+  const testPhotos = await api("/api/competition/test-photos");
+  state.testPhotos = testPhotos.photos || [];
+  renderTestset();
   const ledger = await api("/api/competition/ledger?limit=100");
   renderLedger(ledger.items || []);
 }
@@ -442,6 +448,28 @@ function renderPhotos() {
       <td>${p.status === "sold" ? `<span class="badge sold">فروخته‌شده</span>` : `<span class="badge free">آزاد</span>`}</td>
       <td>${escapeHtml(p.owner || "—")}</td><td>${toFa(p.class_index + 1)}</td>
     </tr>`).join("") || `<tr><td colspan="6">عکسی در all-photo نیست.</td></tr>`}</tbody>`;
+}
+
+function renderBoughtPhotos() {
+  const q = (state.boughtSearch || "").trim();
+  const items = state.compPhotos.filter((p) => p.status === "sold" && (!q || String(p.number).includes(q) || String(p.owner || "").includes(q)));
+  $("#bought-table").innerHTML = `
+    <thead><tr><th>شماره</th><th>عکس</th><th>قیمت</th><th>مالک</th><th>دسته</th></tr></thead>
+    <tbody>${items.map((p) => `<tr>
+      <td>${toFa(p.number)}</td>
+      <td><img src="/api/competition/photos/${p.number}/image" alt="" style="width:56px;height:56px;object-fit:cover;border-radius:10px" /></td>
+      <td>${toFa(Math.round(p.price))}</td>
+      <td>${escapeHtml(p.owner || "—")}</td><td>${toFa(p.class_index + 1)}</td>
+    </tr>`).join("") || `<tr><td colspan="5">هنوز عکسی خریده نشده.</td></tr>`}</tbody>`;
+}
+
+function renderTestset() {
+  const el = $("#testset-grid");
+  if (!el) return;
+  el.innerHTML = (state.testPhotos || []).map((t) => `<div class="album-item">
+      <img src="/api/competition/test-photos/image?file=${encodeURIComponent(t.file)}" alt="" />
+      <div class="testset-cap">${t.class_index == null ? "بدون دسته" : "دسته " + toFa(t.class_index + 1)} · ${escapeHtml(t.name)}</div>
+    </div>`).join("") || `<p class="summary">عکس تستی نیست.</p>`;
 }
 
 function renderLedger(items) {
@@ -518,6 +546,26 @@ $("#delete-group-btn").addEventListener("click", async () => {
 });
 $("#photo-search").addEventListener("input", (e) => { state.photoSearch = e.target.value; renderPhotos(); });
 $("#leader-search").addEventListener("input", (e) => { state.leaderSearch = e.target.value; renderLeaderboard(); });
+$("#bought-search").addEventListener("input", (e) => { state.boughtSearch = e.target.value; renderBoughtPhotos(); });
+$("#create-team-btn").addEventListener("click", async () => {
+  const err = $("#new-team-error");
+  err.hidden = true;
+  $("#new-team-msg").textContent = "";
+  const id = $("#new-team-id").value.trim();
+  if (!id) { err.hidden = false; err.textContent = "شناسه تیم را بنویس."; return; }
+  const body = new FormData();
+  body.append("group_id", id);
+  const name = $("#new-team-name").value.trim();
+  if (name) body.append("name", name);
+  const capital = $("#new-team-capital").value;
+  if (capital) body.append("capital", capital);
+  try {
+    await api("/api/competition/groups", { method: "POST", body });
+    $("#new-team-msg").textContent = `تیم ${id} ساخته شد.`;
+    $("#new-team-id").value = ""; $("#new-team-name").value = ""; $("#new-team-capital").value = "";
+    await loadCompetition();
+  } catch (ex) { err.hidden = false; err.textContent = ex.message; }
+});
 $("#train-group-btn").addEventListener("click", async () => {
   const id = $("#test-group").value;
   if (!id) { alert("برای آموزش مدل گروه، اول یک گروه انتخاب کن."); return; }

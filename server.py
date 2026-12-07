@@ -483,6 +483,31 @@ def competition_test_runs() -> dict:
     return {"items": competition.list_test_runs()}
 
 
+@app.get("/api/competition/test-photos")
+def competition_test_photos() -> dict:
+    items = []
+    for path in list_images(TEST_DIR):
+        parent = path.parent.name
+        cls = None
+        if parent.startswith("class_"):
+            try:
+                cls = int(parent.split("_", 1)[1])
+            except ValueError:
+                cls = None
+        items.append({"class_index": cls,
+                      "file": path.relative_to(TEST_DIR).as_posix(),
+                      "name": path.name})
+    return {"photos": items}
+
+
+@app.get("/api/competition/test-photos/image")
+def competition_test_photo_image(file: str):
+    path = (TEST_DIR / file).resolve()
+    if not str(path).startswith(str(TEST_DIR.resolve())) or not path.is_file():
+        raise HTTPException(404, "عکس پیدا نشد.")
+    return FileResponse(path)
+
+
 @app.get("/api/state")
 def get_state() -> dict:
     return snapshot()
