@@ -111,16 +111,28 @@ def init_db() -> None:
                 avg_confidence REAL, counts TEXT NOT NULL DEFAULT '{}',
                 accuracy REAL, correct INTEGER NOT NULL DEFAULT 0,
                 scored INTEGER NOT NULL DEFAULT 0,
+                epochs INTEGER,
                 created_at TEXT NOT NULL);
+            CREATE TABLE IF NOT EXISTS test_run_items (
+                id INTEGER PRIMARY KEY AUTOINCREMENT,
+                run_id INTEGER NOT NULL,
+                photo_number INTEGER,
+                file TEXT NOT NULL,
+                label TEXT NOT NULL,
+                predicted_index INTEGER,
+                truth INTEGER,
+                confidence REAL);
             CREATE TABLE IF NOT EXISTS deleted_groups (
                 id TEXT PRIMARY KEY, deleted_at TEXT NOT NULL);
             """
         )
-        # مهاجرت دیتابیس‌های قدیمی: ستون‌های درست/دارای برچسب را اضافه کن
+        # مهاجرت دیتابیس‌های قدیمی: ستون‌های درست/دارای برچسب و دور آموزش را اضافه کن
         existing = [r[1] for r in conn.execute("PRAGMA table_info(test_runs)").fetchall()]
         for col in ("correct", "scored"):
             if col not in existing:
                 conn.execute(f"ALTER TABLE test_runs ADD COLUMN {col} INTEGER NOT NULL DEFAULT 0")
+        if "epochs" not in existing:
+            conn.execute("ALTER TABLE test_runs ADD COLUMN epochs INTEGER")
         for key, value in DEFAULT_SETTINGS.items():
             conn.execute(
                 "INSERT OR IGNORE INTO settings(key, value) VALUES(?, ?)", (key, value)
@@ -241,6 +253,9 @@ def delete_group(group_id: str) -> dict:
         if owned:
             raise ValueError(
                 f"این تیم هنوز {owned} عکس دارد؛ اول عکس‌هایش را به بانک پس بده.")
+        conn.execute(
+            "DELETE FROM test_run_items WHERE run_id IN "
+            "(SELECT id FROM test_runs WHERE group_id=?)", (group_id,))
         conn.execute("DELETE FROM test_runs WHERE group_id=?", (group_id,))
         conn.execute("DELETE FROM groups WHERE id=?", (group_id,))
     # ثبت در فایل حذف‌شده‌ها تا با ری‌استارت سرور دوباره ساخته نشود.
@@ -531,7 +546,7 @@ def ledger(group_id: str | None = None, limit: int = 200) -> list[dict]:
 
 def record_test_run(group_id: str | None, model: str, results: list[dict],
                     accuracy: float | None, correct: int | None = None,
-                    scored: int | None = None) -> dict:
+                    scored: int | None = None, epochs: int | None = None) -> dict:
     init_db()
     if correct is None or scored is None:
         scored_calc = sum(1 for r in results if r.get("truth") is not None)
@@ -546,16 +561,34 @@ def record_test_run(group_id: str | None, model: str, results: list[dict],
     with _lock, _connect() as conn:
         cur = conn.execute(
             "INSERT INTO test_runs(group_id, model, total, avg_confidence, counts, "
-            "accuracy, correct, scored, created_at) VALUES(?, ?, ?, ?, ?, ?, ?, ?, ?)",
+            "accuracy, correct, scored, epochs, created_at) "
+            "VALUES(?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
             (group_id, model, len(results),
              sum(confs) / len(confs) if confs else None,
              json.dumps(counts, ensure_ascii=False),
-             accuracy, correct, scored, _now()),
+             accuracy, correct, scored, epochs, _now()),
         )
         run_id = cur.lastrowid
+        for r in results:
+            conn.execute(
+                "INSERT INTO test_run_items(run_id, photo_number, file, label, "
+                "predicted_index, truth, confidence) VALUES(?, ?, ?, ?, ?, ?, ?)",
+                (run_id, r.get("number"), r.get("file") or "",
+                 r.get("label", "?"), r.get("index"), r.get("truth"),
+                 r.get("confidence")),
+            )
     return {"id": run_id, "group_id": group_id, "model": model,
             "total": len(results), "counts": counts, "accuracy": accuracy,
-            "correct": correct, "scored": scored}
+            "correct": correct, "scored": scored, "epochs": epochs}
+
+
+def list_test_run_items(run_id: int) -> list[dict]:
+    init_db()
+    with _connect() as conn:
+        rows = conn.execute(
+            "SELECT * FROM test_run_items WHERE run_id=? ORDER BY id", (int(run_id),)
+        ).fetchall()
+    return [dict(r) for r in rows]
 
 
 def list_test_runs(limit: int = 20) -> list[dict]:

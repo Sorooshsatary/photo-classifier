@@ -428,7 +428,8 @@ def competition_group_dataset(group_id: str) -> dict:
 
 
 @app.post("/api/competition/test-folder")
-def competition_test_folder(group_id: str | None = Form(None)) -> dict:
+def competition_test_folder(group_id: str | None = Form(None),
+                           epochs: int | None = Form(None)) -> dict:
     files = list_images(TEST_DIR)
     if not files:
         raise HTTPException(400, "پوشه test خالی است؛ عکس تست داخل آن بگذار.")
@@ -469,7 +470,7 @@ def competition_test_folder(group_id: str | None = Form(None)) -> dict:
             row["thumb"] = ""
     accuracy = (correct / scored) if scored else None
     run = competition.record_test_run(group_id, model_label, results, accuracy,
-                                      correct=correct, scored=scored)
+                                      correct=correct, scored=scored, epochs=epochs)
     counts: dict[str, int] = {name: 0 for name in model.class_names}
     for row in results:
         if row.get("index", -1) >= 0:
@@ -482,6 +483,12 @@ def competition_test_folder(group_id: str | None = Form(None)) -> dict:
 @app.get("/api/competition/test-runs")
 def competition_test_runs() -> dict:
     return {"items": competition.list_test_runs()}
+
+
+@app.get("/api/competition/test-runs/{run_id}/items")
+def competition_test_run_items(run_id: int) -> dict:
+    return {"items": competition.list_test_run_items(run_id),
+            "classes": classifier.class_names}
 
 
 @app.get("/api/competition/test-photos")

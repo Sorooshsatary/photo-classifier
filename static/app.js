@@ -632,19 +632,50 @@ async function showRunDataset() {
   renderRunHistory();
 }
 
+// کارت نتیجه یک عکس تست — هم برای اجرای تازه، هم برای دیدن اجرای قبلی از جدول
+function resultCard(item, classes) {
+  const ok = item.truth != null && item.index === item.truth;
+  const truth = item.truth == null ? "؟" : escapeHtml((classes || [])[item.truth] || ("دسته " + (item.truth + 1)));
+  const thumb = item.thumb || `/api/competition/test-photos/image?file=${encodeURIComponent(item.file || "")}`;
+  return `<article class="result">
+      <img src="${thumb}" alt="" />
+      <div class="meta"><b>${escapeHtml(item.label)} · ${toFa(Math.round((item.confidence || 0) * 100))}٪</b>
+      <div>عکس ${item.number == null ? "؟" : toFa(item.number)} · برچسب واقعی: ${truth} ${item.truth != null ? (ok ? "✅" : "❌") : ""}</div></div>
+    </article>`;
+}
+
 async function renderRunHistory() {
   const id = $("#run-group").value;
   const data = await api("/api/competition/test-runs");
   const items = (data.items || []).filter((r) => !id || r.group_id === id);
   $("#run-history").innerHTML = `
-    <thead><tr><th>تاریخ</th><th>مدل</th><th>دقت</th><th>درست / دارای برچسب</th></tr></thead>
+    <thead><tr><th>تاریخ</th><th>مدل</th><th>دقت</th><th>درست / دارای برچسب</th><th>دور آموزش</th><th></th></tr></thead>
     <tbody>${items.map((r) => `<tr>
       <td>${escapeHtml((r.created_at || "").slice(0, 19))}</td>
       <td>${escapeHtml(r.model || "")}</td>
       <td>${r.accuracy == null ? "—" : toFa(Math.round(r.accuracy * 100)) + "٪"}</td>
       <td>${toFa(r.correct || 0)} / ${toFa(r.scored || 0)}</td>
-    </tr>`).join("") || `<tr><td colspan="4">هنوز تستی برای این تیم ثبت نشده.</td></tr>`}</tbody>`;
+      <td>${r.epochs == null ? "—" : toFa(r.epochs)}</td>
+      <td><button class="mini" type="button" data-run-id="${r.id}">عکس‌ها</button></td>
+    </tr>`).join("") || `<tr><td colspan="6">هنوز تستی برای این تیم ثبت نشده.</td></tr>`}</tbody>`;
 }
+
+// دیدن عکس‌های یک اجرای قبلی از جدول
+$("#run-history").addEventListener("click", async (e) => {
+  const btn = e.target.closest("[data-run-id]");
+  if (!btn) return;
+  btn.disabled = true;
+  try {
+    const data = await api(`/api/competition/test-runs/${btn.dataset.runId}/items`);
+    const items = data.items || [];
+    $("#run-photos-summary").textContent = `عکس‌های تست (${toFa(items.length)} عکس)`;
+    $("#run-results").innerHTML = items.map((item) => resultCard(item, data.classes || [])).join("")
+      || `<p class="summary">عکسی برای این اجرا ذخیره نشده.</p>`;
+    $("#run-photos-details").open = true;
+    $("#run-photos-details").scrollIntoView({ behavior: "smooth", block: "nearest" });
+  } catch (ex) { alert(ex.message); }
+  finally { btn.disabled = false; }
+});
 
 $("#run-epochs").addEventListener("input", (e) => { $("#run-epochs-val").textContent = toFa(e.target.value); });
 $("#run-group").addEventListener("change", showRunDataset);
@@ -678,20 +709,14 @@ $("#run-btn").addEventListener("click", async () => {
     setProgress(92, "آموزش تمام شد؛ در حال اجرای تست‌ها...");
     const tBody = new FormData();
     tBody.append("group_id", id);
+    tBody.append("epochs", $("#run-epochs").value);
     const data = await api("/api/competition/test-folder", { method: "POST", body: tBody });
     setProgress(100, "تمام شد.");
     const acc = data.accuracy == null ? "" : ` · دقت ${toFa(Math.round(data.accuracy * 100))}٪ روی ${toFa(data.scored)} عکس دارای برچسب واقعی (${toFa(data.correct)} درست)`;
     $("#run-summary").textContent = `${data.model} · ${toFa(data.results.length)} عکس تست${acc}`;
     $("#run-photos-summary").textContent = `عکس‌های تست (${toFa(data.results.length)} عکس)`;
-    $("#run-results").innerHTML = data.results.map((item) => {
-      const ok = item.truth != null && item.index === item.truth;
-      const truth = item.truth == null ? "؟" : escapeHtml(data.classes[item.truth]);
-      return `<article class="result">
-        <img src="${item.thumb || ""}" alt="" />
-        <div class="meta"><b>${item.label} · ${toFa(Math.round(item.confidence * 100))}٪</b>
-        <div>عکس ${item.number == null ? "؟" : toFa(item.number)} · برچسب واقعی: ${truth} ${item.truth != null ? (ok ? "✅" : "❌") : ""}</div></div>
-      </article>`;
-    }).join("");
+    $("#run-results").innerHTML = data.results.map((item) => resultCard(item, data.classes)).join("");
+    $("#run-photos-details").open = true;
     await loadCompetition();
     renderRunHistory();
   } catch (ex) {
