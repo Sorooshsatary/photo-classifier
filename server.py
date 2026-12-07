@@ -242,12 +242,16 @@ def competition_state() -> dict:
     return {
         "settings": competition.get_settings(),
         "photos_total": len(photos),
-        "photos_available": sum(1 for p in photos if p["status"] == "available"),
-        "photos_sold": sum(1 for p in photos if p["status"] == "sold"),
+        "photos_purchases": sum(int(p.get("purchase_count") or 0) for p in photos),
         "test_total": len(list_images(TEST_DIR)),
         "groups_count": len(competition.leaderboard()),
         "classes": classifier.class_names,
     }
+
+
+@app.get("/api/competition/holdings")
+def competition_holdings() -> dict:
+    return {"holdings": competition.list_all_holdings()}
 
 
 @app.post("/api/competition/rescan")

@@ -122,6 +122,13 @@ def init_db() -> None:
                 predicted_index INTEGER,
                 truth INTEGER,
                 confidence REAL);
+            CREATE TABLE IF NOT EXISTS holdings (
+                id INTEGER PRIMARY KEY AUTOINCREMENT,
+                group_id TEXT NOT NULL,
+                photo_number INTEGER NOT NULL,
+                bought_price REAL NOT NULL,
+                class_index INTEGER NOT NULL,
+                bought_at TEXT NOT NULL);
             CREATE TABLE IF NOT EXISTS deleted_groups (
                 id TEXT PRIMARY KEY, deleted_at TEXT NOT NULL);
             """
@@ -133,6 +140,23 @@ def init_db() -> None:
                 conn.execute(f"ALTER TABLE test_runs ADD COLUMN {col} INTEGER NOT NULL DEFAULT 0")
         if "epochs" not in existing:
             conn.execute("ALTER TABLE test_runs ADD COLUMN epochs INTEGER")
+        # مهاجرت به خرید چندباره: هر عکس فروخته‌شده قدیمی یک ردیف دارایی می‌شود،
+        # بعد ستون‌های مالک/وضعیت روی photos خالی می‌شوند و دیگر منبع حقیقت نیستند.
+        migrated = conn.execute(
+            "SELECT number, owner, bought_price, class_index, bought_at FROM photos "
+            "WHERE status='sold' AND owner IS NOT NULL"
+        ).fetchall()
+        for m in migrated:
+            conn.execute(
+                "INSERT INTO holdings(group_id, photo_number, bought_price, "
+                "class_index, bought_at) VALUES(?, ?, ?, ?, ?)",
+                (m["owner"], m["number"], m["bought_price"] or 0,
+                 m["class_index"], m["bought_at"] or _now()),
+            )
+        if migrated:
+            conn.execute(
+                "UPDATE photos SET status='available', owner=NULL, "
+                "bought_price=NULL, bought_at=NULL")
         for key, value in DEFAULT_SETTINGS.items():
             conn.execute(
                 "INSERT OR IGNORE INTO settings(key, value) VALUES(?, ?)", (key, value)
@@ -248,11 +272,12 @@ def delete_group(group_id: str) -> dict:
     with _lock, _connect() as conn:
         _group_row(conn, group_id)
         owned = conn.execute(
-            "SELECT COUNT(*) FROM photos WHERE owner=?", (group_id,)
+            "SELECT COUNT(*) FROM holdings WHERE group_id=?", (group_id,)
         ).fetchone()[0]
         if owned:
             raise ValueError(
                 f"این تیم هنوز {owned} عکس دارد؛ اول عکس‌هایش را به بانک پس بده.")
+        conn.execute("DELETE FROM holdings WHERE group_id=?", (group_id,))
         conn.execute(
             "DELETE FROM test_run_items WHERE run_id IN "
             "(SELECT id FROM test_runs WHERE group_id=?)", (group_id,))
@@ -323,11 +348,19 @@ def rescan_photos() -> dict:
                     )
                     touched = True
                 if cls is not None and int(row["class_index"]) != cls:
-                    if row["status"] == "sold" and row["owner"]:
-                        source = ALL_PHOTO / row["rel_path"]
-                        if source.is_file():
-                            _remove_from_datasets(row["owner"], number, int(row["class_index"]))
-                            _copy_to_datasets(row["owner"], number, source, cls)
+                    source = ALL_PHOTO / row["rel_path"]
+                    holders = conn.execute(
+                        "SELECT DISTINCT group_id FROM holdings WHERE photo_number=?",
+                        (number,),
+                    ).fetchall()
+                    if source.is_file():
+                        for h in holders:
+                            _remove_from_datasets(h["group_id"], number, int(row["class_index"]))
+                            _copy_to_datasets(h["group_id"], number, source, cls)
+                    conn.execute(
+                        "UPDATE holdings SET class_index=? WHERE photo_number=?",
+                        (cls, number),
+                    )
                     conn.execute(
                         "UPDATE photos SET class_index=? WHERE number=?", (cls, number)
                     )
@@ -340,14 +373,28 @@ def rescan_photos() -> dict:
 
 
 def list_photos(status: str | None = None) -> list[dict]:
+    """همه عکس‌ها با تعداد خریدشان (چند نسخه الان دست تیم‌هاست)."""
     init_db()
     with _connect() as conn:
-        if status in ("available", "sold"):
-            rows = conn.execute(
-                "SELECT * FROM photos WHERE status=? ORDER BY number", (status,)
-            ).fetchall()
-        else:
-            rows = conn.execute("SELECT * FROM photos ORDER BY number").fetchall()
+        rows = conn.execute(
+            "SELECT p.*, COALESCE((SELECT COUNT(*) FROM holdings h "
+            "WHERE h.photo_number = p.number), 0) AS purchase_count "
+            "FROM photos p ORDER BY p.number"
+        ).fetchall()
+    return [dict(r) for r in rows]
+
+
+def list_all_holdings() -> list[dict]:
+    """دارایی همه تیم‌ها، تجمیع‌شده برای هر (تیم، عکس)."""
+    init_db()
+    with _connect() as conn:
+        rows = conn.execute(
+            "SELECT h.group_id, h.photo_number, COUNT(*) AS quantity, "
+            "SUM(h.bought_price) AS total_paid, MAX(h.class_index) AS class_index, "
+            "p.filename, p.price FROM holdings h "
+            "JOIN photos p ON p.number = h.photo_number "
+            "GROUP BY h.group_id, h.photo_number ORDER BY h.photo_number, h.group_id"
+        ).fetchall()
     return [dict(r) for r in rows]
 
 
@@ -393,7 +440,12 @@ def _remove_from_datasets(group_id: str, number: int, class_index: int) -> None:
 
 def buy_photos(group_id: str, numbers_text: str, class_index: int = 0,
                price_override: float | None = None) -> dict:
-    """خرید چند عکس در یک تراکنش؛ اگر یکی نشد، هیچ‌کدام انجام نمی‌شود."""
+    """خرید چند عکس در یک تراکنش؛ اگر یکی نشد، هیچ‌کدام انجام نمی‌شود.
+
+    هر عکس را هر تیم می‌تواند بخرد، حتی اگر تیم دیگری هم خریده باشد؛
+    هر خرید یک نسخه جدا در دارایی آن تیم است (خرید دوباره همان عکس برای
+    همان تیم هم با ثبت دوباره فرم ممکن است).
+    """
     if class_index not in (0, 1, 2):
         raise ValueError("دسته باید ۰، ۱ یا ۲ باشد.")
     numbers = parse_numbers(numbers_text)
@@ -409,8 +461,6 @@ def buy_photos(group_id: str, numbers_text: str, class_index: int = 0,
             row = conn.execute("SELECT * FROM photos WHERE number=?", (number,)).fetchone()
             if row is None:
                 raise ValueError(f"عکس شماره {number} در all-photo نیست.")
-            if row["status"] != "available":
-                raise ValueError(f"عکس شماره {number} قبلاً به {row['owner']} فروخته شده.")
             price = float(price_override) if price_override is not None else float(row["price"])
             if price < 0:
                 raise ValueError("قیمت نمی‌تواند منفی باشد.")
@@ -426,9 +476,9 @@ def buy_photos(group_id: str, numbers_text: str, class_index: int = 0,
                 raise ValueError(f"فایل عکس شماره {photo['number']} پیدا نشد.")
             cash -= price
             conn.execute(
-                "UPDATE photos SET status='sold', owner=?, bought_price=?, "
-                "bought_at=?, class_index=? WHERE number=?",
-                (group["id"], price, _now(), class_index, photo["number"]),
+                "INSERT INTO holdings(group_id, photo_number, bought_price, "
+                "class_index, bought_at) VALUES(?, ?, ?, ?, ?)",
+                (group["id"], photo["number"], price, class_index, _now()),
             )
             conn.execute(
                 "UPDATE groups SET cash=? WHERE id=?", (cash, group["id"])
@@ -445,7 +495,7 @@ def buy_photos(group_id: str, numbers_text: str, class_index: int = 0,
 
 
 def sell_photos(group_id: str, numbers_text: str) -> dict:
-    """فروش برگشتی به بانک با نرخ sellback_rate."""
+    """فروش برگشتی به بانک با نرخ sellback_rate؛ هر شماره یک نسخه پس می‌دهد."""
     numbers = parse_numbers(numbers_text)
     if not numbers:
         raise ValueError("هیچ شماره عکسی ندادی.")
@@ -458,23 +508,28 @@ def sell_photos(group_id: str, numbers_text: str) -> dict:
         sold = []
         total = 0.0
         for number in numbers:
-            row = conn.execute("SELECT * FROM photos WHERE number=?", (number,)).fetchone()
-            if row is None or row["status"] != "sold" or row["owner"] != group["id"]:
+            row = conn.execute(
+                "SELECT * FROM holdings WHERE group_id=? AND photo_number=? "
+                "ORDER BY id LIMIT 1", (group["id"], number)
+            ).fetchone()
+            if row is None:
                 raise ValueError(f"عکس شماره {number} مال این گروه نیست.")
             price = float(row["bought_price"] or 0) * rate
             total += price
             cash += price
-            conn.execute(
-                "UPDATE photos SET status='available', owner=NULL, bought_price=NULL, "
-                "bought_at=NULL WHERE number=?", (number,)
-            )
+            conn.execute("DELETE FROM holdings WHERE id=?", (row["id"],))
             conn.execute("UPDATE groups SET cash=? WHERE id=?", (cash, group["id"]))
             conn.execute(
                 "INSERT INTO transactions(group_id, photo_number, type, price, "
                 "balance_after, created_at) VALUES(?, ?, 'sell', ?, ?, ?)",
                 (group["id"], number, price, cash, _now()),
             )
-            _remove_from_datasets(group["id"], number, int(row["class_index"]))
+            remaining = conn.execute(
+                "SELECT COUNT(*) FROM holdings WHERE group_id=? AND photo_number=?",
+                (group["id"], number),
+            ).fetchone()[0]
+            if not remaining:
+                _remove_from_datasets(group["id"], number, int(row["class_index"]))
             sold.append({"number": number, "price": price})
         return {"group": group["id"], "sold": sold, "total": total,
                 "cash_after": cash, "sellback_rate": rate}
@@ -485,7 +540,11 @@ def group_portfolio(group_id: str) -> dict:
     with _connect() as conn:
         group = _group_row(conn, str(group_id).strip())
         holdings = conn.execute(
-            "SELECT * FROM photos WHERE owner=? ORDER BY number", (group["id"],)
+            "SELECT h.photo_number AS number, COUNT(*) AS quantity, "
+            "SUM(h.bought_price) AS bought_price, MAX(h.class_index) AS class_index, "
+            "p.filename FROM holdings h JOIN photos p ON p.number = h.photo_number "
+            "WHERE h.group_id=? GROUP BY h.photo_number ORDER BY h.photo_number",
+            (group["id"],),
         ).fetchall()
         ledger = conn.execute(
             "SELECT * FROM transactions WHERE group_id=? ORDER BY id DESC LIMIT 200",
@@ -504,12 +563,13 @@ def group_portfolio(group_id: str) -> dict:
             "ORDER BY id DESC LIMIT 1", (group["id"],)
         ).fetchone()
     holdings = [dict(h) for h in holdings]
+    holdings_count = sum(int(h["quantity"]) for h in holdings)
     holdings_value = sum(float(h["bought_price"] or 0) for h in holdings)
     return {
         "id": group["id"], "name": group["name"],
         "cash": float(group["cash"]),
         "starting_capital": float(group["starting_capital"]),
-        "holdings": holdings, "holdings_count": len(holdings),
+        "holdings": holdings, "holdings_count": holdings_count,
         "holdings_value": holdings_value,
         "net_worth": float(group["cash"]) + holdings_value,
         "total_spent": float(spent), "total_earned_sell": float(earned),
@@ -632,8 +692,8 @@ def export_xlsx(path: Path) -> Path:
           [[b["id"], b["cash"], b["holdings_count"], b["holdings_value"],
             b["net_worth"], b["total_spent"], b["total_earned_sell"],
             b["best_accuracy"]] for b in boards])
-    sheet("دارایی‌ها", ["شماره عکس", "مالک", "قیمت خرید", "دسته", "فایل"],
-          [[h["number"], h["owner"], h["bought_price"], h["class_index"],
+    sheet("دارایی‌ها", ["شماره عکس", "مالک", "تعداد", "قیمت خرید", "دسته", "فایل"],
+          [[h["number"], b["id"], h["quantity"], h["bought_price"], h["class_index"],
             h["filename"]]
            for b in boards for h in b["holdings"]])
     sheet("دفتر خرید و فروش",

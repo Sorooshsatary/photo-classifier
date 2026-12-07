@@ -2,18 +2,24 @@ const toFa = (n) => String(n).replace(/\d/g, (d) => "۰۱۲۳۴۵۶۷۸۹"[d]);
 const $ = (sel) => document.querySelector(sel);
 
 const state = {
-  data: null,
-  testFiles: [],
-  lastResults: [],
-  user: null,
   comp: null,
   compPhotos: [],
   compGroups: [],
+  compHoldings: [],
   photoSearch: "",
   leaderSearch: "",
   boughtSearch: "",
   testPhotos: [],
 };
+
+// ساعت محلی مرورگر از روی زمان UTC ذخیره‌شده (2026-12-07T13:18:11+00:00)
+function fmtLocal(iso) {
+  if (!iso) return "—";
+  const d = new Date(iso);
+  if (isNaN(d)) return escapeHtml(String(iso).slice(0, 19));
+  const p = (n) => String(n).padStart(2, "0");
+  return `${d.getFullYear()}-${p(d.getMonth() + 1)}-${p(d.getDate())} ${p(d.getHours())}:${p(d.getMinutes())}:${p(d.getSeconds())}`;
+}
 
 function isImage(file) {
   const name = (file.name || "").toLowerCase();
@@ -27,228 +33,6 @@ async function api(url, options) {
   return data;
 }
 
-async function refresh() {
-  state.data = await api("/api/state");
-  renderClasses();
-  const ready = state.data.ready;
-  $("#status").textContent = ready
-    ? "مدل آماده است. برو تب تست و عکس‌ها را گروهی وارد کن."
-    : "هنوز مدلی نیست. برای هر سه دسته عکس بریز و آموزش بده.";
-  const t = state.data.train;
-  if (t) {
-    const pct = t.total ? Math.round((100 * t.epoch) / t.total) : 0;
-    $("#progress").style.width = `${pct}%`;
-    $("#train-log").textContent = t.message;
-    $("#train-btn").disabled = !!t.running;
-  }
-}
-
-function renderClasses() {
-  const root = $("#classes");
-  root.innerHTML = "";
-  state.data.classes.forEach((name, i) => {
-    const card = document.createElement("article");
-    card.className = "class-card";
-    card.innerHTML = `
-      <h2>دسته ${toFa(i + 1)}</h2>
-      <input type="text" value="${name}" data-i="${i}" />
-      <div class="count">${toFa(state.data.counts[i])} عکس</div>
-      <div class="drop" data-drop="${i}">
-        <strong>اینجا رها کن</strong>
-        <p>چند عکس با هم، یا کل پوشه</p>
-        <div class="row">
-          <label class="mini">فایل‌ها<input type="file" accept="image/*" multiple hidden data-files="${i}" /></label>
-          <label class="mini">پوشه<input type="file" webkitdirectory directory multiple hidden data-folder="${i}" /></label>
-          <button class="mini danger" type="button" data-clear="${i}">خالی کردن</button>
-        </div>
-      </div>
-      <div class="thumbs">${(state.data.previews[i] || [])
-        .map((src) => `<img src="${src}" alt="" />`)
-        .join("")}</div>
-    `;
-    root.appendChild(card);
-  });
-
-  root.querySelectorAll("input[type=text]").forEach((el) => {
-    el.addEventListener("change", saveNames);
-  });
-  root.querySelectorAll("[data-files]").forEach((el) => {
-    el.addEventListener("change", (e) => uploadTo(+el.dataset.files, [...e.target.files]));
-  });
-  root.querySelectorAll("[data-folder]").forEach((el) => {
-    el.addEventListener("change", (e) => uploadTo(+el.dataset.folder, [...e.target.files]));
-  });
-  root.querySelectorAll("[data-clear]").forEach((el) => {
-    el.addEventListener("click", async () => {
-      if (!confirm("عکس‌های این دسته پاک شوند؟")) return;
-      await api(`/api/clear/${el.dataset.clear}`, { method: "POST" });
-      refresh();
-    });
-  });
-  root.querySelectorAll("[data-drop]").forEach((zone) => bindDrop(zone, (files) => uploadTo(+zone.dataset.drop, files)));
-}
-
-async function saveNames() {
-  const names = [...document.querySelectorAll(".class-card input[type=text]")].map((el) => el.value.trim());
-  state.data = await api("/api/classes", {
-    method: "POST",
-    headers: { "Content-Type": "application/json" },
-    body: JSON.stringify(names),
-  });
-}
-
-async function collectDropped(event) {
-  const items = [...(event.dataTransfer?.items || [])];
-  const files = [];
-  const jobs = items.map((item) => {
-    const entry = item.webkitGetAsEntry?.();
-    if (entry) return walkEntry(entry, files);
-    const file = item.getAsFile?.();
-    if (file) files.push(file);
-    return Promise.resolve();
-  });
-  await Promise.all(jobs);
-  if (!files.length) files.push(...(event.dataTransfer?.files || []));
-  return files.filter(isImage);
-}
-
-function walkEntry(entry, bucket) {
-  return new Promise((resolve) => {
-    if (entry.isFile) {
-      entry.file((file) => {
-        bucket.push(file);
-        resolve();
-      }, () => resolve());
-    } else if (entry.isDirectory) {
-      const reader = entry.createReader();
-      const read = () => {
-        reader.readEntries(async (entries) => {
-          if (!entries.length) return resolve();
-          await Promise.all(entries.map((child) => walkEntry(child, bucket)));
-          read();
-        }, () => resolve());
-      };
-      read();
-    } else resolve();
-  });
-}
-
-function bindDrop(zone, onFiles) {
-  zone.addEventListener("dragover", (e) => {
-    e.preventDefault();
-    zone.classList.add("over");
-  });
-  zone.addEventListener("dragleave", () => zone.classList.remove("over"));
-  zone.addEventListener("drop", async (e) => {
-    e.preventDefault();
-    zone.classList.remove("over");
-    onFiles(await collectDropped(e));
-  });
-}
-
-async function uploadTo(index, files) {
-  const images = [...files].filter(isImage);
-  if (!images.length) {
-    alert("عکس معتبری پیدا نشد.");
-    return;
-  }
-  const body = new FormData();
-  images.forEach((file) => body.append("files", file, file.name));
-  $("#status").textContent = `در حال وارد کردن ${toFa(images.length)} عکس...`;
-  state.data = await api(`/api/upload/${index}`, { method: "POST", body });
-  renderClasses();
-  $("#status").textContent = `${toFa(state.data.saved || images.length)} عکس به دسته اضافه شد.`;
-}
-
-async function startTrain() {
-  const body = new FormData();
-  body.append("epochs", $("#epochs").value);
-  body.append("batch_size", $("#batch").value);
-  await api("/api/train", { method: "POST", body });
-  pollTrain();
-}
-
-async function pollTrain() {
-  const tick = async () => {
-    await refresh();
-    if (state.data.train?.running) setTimeout(tick, 800);
-    else if (state.data.train?.error) alert(state.data.train.error);
-  };
-  tick();
-}
-
-function addTestFiles(files) {
-  const incoming = [...files].filter(isImage);
-  const seen = new Set(state.testFiles.map((f) => `${f.name}-${f.size}`));
-  incoming.forEach((file) => {
-    const key = `${file.name}-${file.size}`;
-    if (!seen.has(key)) {
-      seen.add(key);
-      state.testFiles.push(file);
-    }
-  });
-  $("#test-summary").textContent = `${toFa(state.testFiles.length)} فایل تست آماده برچسب‌گذاری`;
-  $("#results").innerHTML = state.testFiles
-    .slice(0, 40)
-    .map((f) => `<div class="result"><div class="meta"><b>${fileName(f)}</b><div>منتظر برچسب</div></div></div>`)
-    .join("");
-}
-
-function fileName(file) {
-  return file.webkitRelativePath || file.name;
-}
-
-async function labelTest() {
-  if (!state.testFiles.length) {
-    alert("اول عکس تست را گروهی وارد کن.");
-    return;
-  }
-  const body = new FormData();
-  state.testFiles.forEach((file) => body.append("files", file, fileName(file)));
-  const data = await api("/api/predict", { method: "POST", body });
-  state.lastResults = data.results;
-  const summary = Object.entries(data.counts)
-    .map(([k, v]) => `${k}: ${toFa(v)}`)
-    .join("  |  ");
-  $("#test-summary").textContent = `${toFa(data.results.length)} برچسب  ·  ${summary}`;
-  $("#results").innerHTML = data.results
-    .map((item) => {
-      const probs = (item.probs || [])
-        .map((p, i) => {
-          const name = data.classes[i];
-          return `<div class="prob"><span>${name} ${toFa(Math.round(p * 100))}٪</span><div class="mini-bar"><span style="width:${Math.round(p * 100)}%"></span></div></div>`;
-        })
-        .join("");
-      return `<article class="result">
-        <img src="${item.thumb || ""}" alt="" />
-        <div class="meta">
-          <b>${item.label} · ${toFa(Math.round(item.confidence * 100))}٪</b>
-          <div>${item.path}</div>
-          ${probs}
-        </div>
-      </article>`;
-    })
-    .join("");
-}
-
-function exportCsv() {
-  if (!state.lastResults.length) {
-    alert("اول تست را اجرا کن.");
-    return;
-  }
-  const names = state.data.classes;
-  const rows = [["file", "label", "confidence", ...names]];
-  state.lastResults.forEach((item) => {
-    rows.push([item.path, item.label, item.confidence, ...(item.probs || [])]);
-  });
-  const csv = rows.map((r) => r.map((x) => `"${String(x).replaceAll('"', '""')}"`).join(",")).join("\n");
-  const blob = new Blob(["\ufeff" + csv], { type: "text/csv;charset=utf-8" });
-  const a = document.createElement("a");
-  a.href = URL.createObjectURL(blob);
-  a.download = "labels.csv";
-  a.click();
-}
-
 document.querySelectorAll(".tab").forEach((btn) => {
   btn.addEventListener("click", () => {
     document.querySelectorAll(".tab").forEach((b) => b.classList.toggle("on", b === btn));
@@ -258,85 +42,6 @@ document.querySelectorAll(".tab").forEach((btn) => {
   });
 });
 
-async function rollSeed(option) {
-  const err = $("#seed-error");
-  err.hidden = true;
-  const body = new FormData();
-  body.append("option", option);
-  try {
-    const data = await api("/api/seed", { method: "POST", body });
-    $("#seed-result").textContent =
-      `نتیجه: ${toFa(data.number)}  ·  گزینه ${toFa(data.option)}  ·  ${toFa(data.low)} تا ${toFa(data.high)}`;
-  } catch (ex) {
-    err.hidden = false;
-    err.textContent = ex.message;
-  }
-}
-
-document.querySelectorAll("[data-seed]").forEach((btn) => {
-  btn.addEventListener("click", () => rollSeed(btn.dataset.seed));
-});
-
-$("#epochs").addEventListener("input", (e) => ($("#epochs-val").textContent = toFa(e.target.value)));
-$("#batch").addEventListener("input", (e) => ($("#batch-val").textContent = toFa(e.target.value)));
-$("#train-btn").addEventListener("click", () => startTrain().catch((err) => alert(err.message)));
-$("#test-files").addEventListener("change", (e) => addTestFiles(e.target.files));
-$("#test-folder").addEventListener("change", (e) => addTestFiles(e.target.files));
-$("#label-btn").addEventListener("click", () => labelTest().catch((err) => alert(err.message)));
-$("#export-btn").addEventListener("click", exportCsv);
-$("#clear-test").addEventListener("click", () => {
-  state.testFiles = [];
-  state.lastResults = [];
-  $("#test-summary").textContent = "۰ فایل تست";
-  $("#results").innerHTML = "";
-});
-bindDrop($("#test-drop"), addTestFiles);
-
-function showLoggedOut() {
-  state.user = null;
-  $("#login-box").hidden = false;
-  $("#save-box").hidden = true;
-}
-
-function showLoggedIn(username) {
-  state.user = username;
-  $("#login-box").hidden = true;
-  $("#save-box").hidden = false;
-  $("#who").textContent = username;
-}
-
-async function loadAlbum() {
-  if (!state.user) return;
-  const data = await api("/api/my/photos");
-  $("#album-summary").textContent = `${toFa(data.count)} عکس ذخیره‌شده`;
-  $("#album-grid").innerHTML = data.photos
-    .map(
-      (p) => `<article class="album-item">
-        <img src="${p.url}" alt="" />
-        <button type="button" data-del="${p.name}">حذف</button>
-      </article>`
-    )
-    .join("");
-  $("#album-grid").querySelectorAll("[data-del]").forEach((btn) => {
-    btn.addEventListener("click", async () => {
-      await api(`/api/my/photos/delete/${encodeURIComponent(btn.dataset.del)}`, { method: "POST" });
-      await loadAlbum();
-    });
-  });
-}
-
-async function uploadAlbum(files) {
-  const images = [...files].filter(isImage);
-  if (!images.length) {
-    alert("عکس معتبری پیدا نشد.");
-    return;
-  }
-  const body = new FormData();
-  images.forEach((file) => body.append("files", file, file.name));
-  await api("/api/my/photos", { method: "POST", body });
-  await loadAlbum();
-}
-
 function escapeHtml(text) {
   return String(text)
     .replaceAll("&", "&amp;")
@@ -344,51 +49,7 @@ function escapeHtml(text) {
     .replaceAll(">", "&gt;");
 }
 
-async function submitLogin(username, password, errorEl) {
-  errorEl.hidden = true;
-  const body = new FormData();
-  body.append("username", username);
-  body.append("password", password);
-  try {
-    const me = await api("/api/login", { method: "POST", body });
-    showLoggedIn(me.username);
-    await loadAlbum();
-  } catch (ex) {
-    errorEl.hidden = false;
-    errorEl.textContent = ex.message;
-  }
-}
-
-async function checkSession() {
-  const me = await api("/api/me");
-  if (me.username) {
-    showLoggedIn(me.username);
-    await loadAlbum();
-  } else {
-    showLoggedOut();
-  }
-}
-
-$("#login-form").addEventListener("submit", async (e) => {
-  e.preventDefault();
-  await submitLogin($("#login-user").value.trim(), $("#login-pass").value.trim(), $("#login-error"));
-});
-
-$("#logout-btn").addEventListener("click", async () => {
-  await fetch("/api/logout", { method: "POST" });
-  showLoggedOut();
-});
-$("#album-files").addEventListener("change", (e) => uploadAlbum(e.target.files));
-$("#album-folder").addEventListener("change", (e) => uploadAlbum(e.target.files));
-$("#clear-album").addEventListener("click", async () => {
-  if (!confirm("عکس‌های ذخیره‌شده پاک شوند؟")) return;
-  await api("/api/my/photos/clear", { method: "POST" });
-  await loadAlbum();
-});
-bindDrop($("#album-drop"), uploadAlbum);
-Promise.all([refresh(), checkSession(), loadCompetition()]).catch((err) => {
-  $("#status").textContent = err.message;
-});
+loadCompetition().catch((err) => { $("#status").textContent = err.message; });
 
 // ---------------- مسابقه ----------------
 async function loadCompetition() {
@@ -403,8 +64,7 @@ async function loadCompetition() {
   const totalWorth = state.compGroups.reduce((s, g) => s + (g.net_worth || 0), 0);
   $("#stat-teams").textContent = toFa(data.groups_count);
   $("#stat-photos").textContent = toFa(data.photos_total);
-  $("#stat-free").textContent = toFa(data.photos_available);
-  $("#stat-sold").textContent = toFa(data.photos_sold);
+  $("#stat-bought").textContent = toFa(data.photos_purchases);
   $("#stat-test").textContent = toFa(data.test_total);
   $("#stat-worth").textContent = toFa(Math.round(totalWorth));
   const opts = state.compGroups.map((g) => `<option value="${g.id}">${escapeHtml(g.id)}</option>`).join("");
@@ -412,12 +72,14 @@ async function loadCompetition() {
   $("#detail-group").innerHTML = opts;
   $("#test-group").innerHTML = `<option value="">مدل سراسری</option>` + opts;
   $("#run-group").innerHTML = opts;
-  if (state.compGroups.length) showRunDataset();
+  if (state.compGroups.length) showRunDataset(false);
   $("#buy-class").innerHTML = (data.classes || []).map((n, i) => `<option value="${i}">${escapeHtml(n)}</option>`).join("");
   renderLeaderboard();
   const photos = await api("/api/competition/photos");
   state.compPhotos = photos.photos || [];
   renderPhotos();
+  const holdings = await api("/api/competition/holdings");
+  state.compHoldings = holdings.holdings || [];
   renderBoughtPhotos();
   const testPhotos = await api("/api/competition/test-photos");
   state.testPhotos = testPhotos.photos || [];
@@ -438,29 +100,30 @@ function renderLeaderboard() {
 
 function renderPhotos() {
   const q = (state.photoSearch || "").trim();
-  const items = state.compPhotos.filter((p) => !q || String(p.number).includes(q) || String(p.owner || "").includes(q));
+  const items = state.compPhotos.filter((p) => !q || String(p.number).includes(q));
   $("#photo-table").innerHTML = `
-    <thead><tr><th>شماره</th><th>عکس</th><th>قیمت</th><th>وضعیت</th><th>مالک</th><th>دسته</th></tr></thead>
+    <thead><tr><th>شماره</th><th>عکس</th><th>قیمت</th><th>تعداد خرید</th><th>دسته</th></tr></thead>
     <tbody>${items.map((p) => `<tr>
       <td>${toFa(p.number)}</td>
       <td><img src="/api/competition/photos/${p.number}/image" alt="" style="width:56px;height:56px;object-fit:cover;border-radius:10px" /></td>
       <td>${toFa(Math.round(p.price))}</td>
-      <td>${p.status === "sold" ? `<span class="badge sold">فروخته‌شده</span>` : `<span class="badge free">آزاد</span>`}</td>
-      <td>${escapeHtml(p.owner || "—")}</td><td>${toFa(p.class_index + 1)}</td>
-    </tr>`).join("") || `<tr><td colspan="6">عکسی در all-photo نیست.</td></tr>`}</tbody>`;
+      <td>${toFa(p.purchase_count || 0)}</td>
+      <td>${toFa(p.class_index + 1)}</td>
+    </tr>`).join("") || `<tr><td colspan="5">عکسی در all-photo نیست.</td></tr>`}</tbody>`;
 }
 
 function renderBoughtPhotos() {
   const q = (state.boughtSearch || "").trim();
-  const items = state.compPhotos.filter((p) => p.status === "sold" && (!q || String(p.number).includes(q) || String(p.owner || "").includes(q)));
+  const items = (state.compHoldings || []).filter((h) => !q || String(h.photo_number).includes(q) || String(h.group_id || "").includes(q));
   $("#bought-table").innerHTML = `
-    <thead><tr><th>شماره</th><th>عکس</th><th>قیمت</th><th>مالک</th><th>دسته</th></tr></thead>
-    <tbody>${items.map((p) => `<tr>
-      <td>${toFa(p.number)}</td>
-      <td><img src="/api/competition/photos/${p.number}/image" alt="" style="width:56px;height:56px;object-fit:cover;border-radius:10px" /></td>
-      <td>${toFa(Math.round(p.price))}</td>
-      <td>${escapeHtml(p.owner || "—")}</td><td>${toFa(p.class_index + 1)}</td>
-    </tr>`).join("") || `<tr><td colspan="5">هنوز عکسی خریده نشده.</td></tr>`}</tbody>`;
+    <thead><tr><th>شماره</th><th>عکس</th><th>تعداد</th><th>ارزش کل</th><th>مالک</th><th>دسته</th></tr></thead>
+    <tbody>${items.map((h) => `<tr>
+      <td>${toFa(h.photo_number)}</td>
+      <td><img src="/api/competition/photos/${h.photo_number}/image" alt="" style="width:56px;height:56px;object-fit:cover;border-radius:10px" /></td>
+      <td>${toFa(h.quantity)}</td>
+      <td>${toFa(Math.round(h.total_paid))}</td>
+      <td>${escapeHtml(h.group_id || "—")}</td><td>${toFa(h.class_index + 1)}</td>
+    </tr>`).join("") || `<tr><td colspan="6">هنوز عکسی خریده نشده.</td></tr>`}</tbody>`;
 }
 
 function renderTestset() {
@@ -478,7 +141,7 @@ function renderLedger(items) {
     <tbody>${items.map((t) => `<tr>
       <td>${escapeHtml(t.group_id)}</td><td>${toFa(t.photo_number)}</td>
       <td>${t.type === "buy" ? `<span class="badge free">خرید</span>` : `<span class="badge sold">فروش به بانک</span>`}</td><td>${toFa(Math.round(t.price))}</td>
-      <td>${toFa(Math.round(t.balance_after))}</td><td>${escapeHtml((t.created_at || "").slice(0, 19))}</td>
+      <td>${toFa(Math.round(t.balance_after))}</td><td>${fmtLocal(t.created_at)}</td>
     </tr>`).join("") || `<tr><td colspan="6">هنوز خریدی ثبت نشده.</td></tr>`}</tbody>`;
 }
 
@@ -489,11 +152,11 @@ async function showGroupDetail() {
   $("#detail-summary").textContent =
     `${g.id} · موجودی ${toFa(Math.round(g.cash))} · ${toFa(g.holdings_count)} عکس · ارزش دارایی ${toFa(Math.round(g.holdings_value))} · ارزش خالص ${toFa(Math.round(g.net_worth))} · کل خرید ${toFa(Math.round(g.total_spent))}`;
   $("#detail-table").innerHTML = `
-    <thead><tr><th>شماره عکس</th><th>قیمت خرید</th><th>دسته</th><th>فایل</th></tr></thead>
+    <thead><tr><th>شماره عکس</th><th>تعداد</th><th>ارزش کل</th><th>دسته</th><th>فایل</th></tr></thead>
     <tbody>${g.holdings.map((h) => `<tr>
-      <td>${toFa(h.number)}</td><td>${toFa(Math.round(h.bought_price || 0))}</td>
+      <td>${toFa(h.number)}</td><td>${toFa(h.quantity)}</td><td>${toFa(Math.round(h.bought_price || 0))}</td>
       <td>${toFa(h.class_index + 1)}</td><td>${escapeHtml(h.filename)}</td>
-    </tr>`).join("") || `<tr><td colspan="4">این گروه هنوز عکسی ندارد.</td></tr>`}</tbody>`;
+    </tr>`).join("") || `<tr><td colspan="5">این گروه هنوز عکسی ندارد.</td></tr>`}</tbody>`;
 }
 
 // دسته عکس‌ها از روی شماره‌شان: ۱–۴۰ دسته ۱، ۴۱–۸۰ دسته ۲، ۸۱–۱۲۰ دسته ۳.
@@ -617,11 +280,15 @@ $("#test-folder-btn").addEventListener("click", async () => {
 });
 
 // ---------------- اجرای تست یک تیم ----------------
-async function showRunDataset() {
+// clearResults فقط موقع عوض کردن تیم یا شروع اجرای تازه؛
+// موقع رفرش کلی صفحه (loadCompetition) نتیجه‌ها پاک نمی‌شوند.
+async function showRunDataset(clearResults = true) {
   const id = $("#run-group").value;
   if (!id) return;
-  $("#run-results").innerHTML = "";
-  $("#run-photos-summary").textContent = "عکس‌های تست";
+  if (clearResults) {
+    $("#run-results").innerHTML = "";
+    $("#run-photos-summary").textContent = "عکس‌های تست";
+  }
   try {
     const d = await api(`/api/competition/groups/${encodeURIComponent(id)}/dataset`);
     $("#run-dataset").textContent =
@@ -651,7 +318,7 @@ async function renderRunHistory() {
   $("#run-history").innerHTML = `
     <thead><tr><th>تاریخ</th><th>مدل</th><th>دقت</th><th>درست / دارای برچسب</th><th>دور آموزش</th><th></th></tr></thead>
     <tbody>${items.map((r) => `<tr>
-      <td>${escapeHtml((r.created_at || "").slice(0, 19))}</td>
+      <td>${fmtLocal(r.created_at)}</td>
       <td>${escapeHtml(r.model || "")}</td>
       <td>${r.accuracy == null ? "—" : toFa(Math.round(r.accuracy * 100)) + "٪"}</td>
       <td>${toFa(r.correct || 0)} / ${toFa(r.scored || 0)}</td>
@@ -678,7 +345,7 @@ $("#run-history").addEventListener("click", async (e) => {
 });
 
 $("#run-epochs").addEventListener("input", (e) => { $("#run-epochs-val").textContent = toFa(e.target.value); });
-$("#run-group").addEventListener("change", showRunDataset);
+$("#run-group").addEventListener("change", () => showRunDataset(true));
 $("#run-btn").addEventListener("click", async () => {
   const id = $("#run-group").value;
   if (!id) { alert("اول یک تیم انتخاب کن."); return; }

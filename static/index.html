@@ -7,20 +7,19 @@
     <link rel="preconnect" href="https://fonts.googleapis.com" />
     <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
     <link href="https://fonts.googleapis.com/css2?family=Vazirmatn:wght@400;500;700;800;900&display=swap" rel="stylesheet" />
-    <link rel="stylesheet" href="/style.css?v=4" />
+    <link rel="stylesheet" href="/style.css?v=5" />
   </head>
   <body>
     <header class="top">
       <h1>مسابقه خرید و فروش عکس</h1>
       <p class="subtitle">هر تیم با سرمایه‌اش عکس می‌خرد، دارایی جمع می‌کند و روی مجموعه تست سنجیده می‌شود.</p>
-      <p class="status" id="status">در حال بارگذاری...</p>
+      <p class="status" id="status">آماده است.</p>
     </header>
 
     <div class="stats" id="stats-bar">
       <div class="stat"><span>تیم‌ها</span><b id="stat-teams">—</b></div>
       <div class="stat"><span>عکس‌ها</span><b id="stat-photos">—</b></div>
-      <div class="stat"><span>آزاد</span><b id="stat-free">—</b></div>
-      <div class="stat"><span>فروخته‌شده</span><b id="stat-sold">—</b></div>
+      <div class="stat"><span>تعداد خرید</span><b id="stat-bought">—</b></div>
       <div class="stat"><span>عکس تست</span><b id="stat-test">—</b></div>
       <div class="stat"><span>مجموع ارزش خالص</span><b id="stat-worth">—</b></div>
     </div>
@@ -34,10 +33,6 @@
       <button class="tab" data-tab="run" type="button">اجرای تست</button>
       <button class="tab" data-tab="ledger" type="button">دفتر خرید و فروش</button>
       <button class="tab" data-tab="teams" type="button">تیم‌ها و تنظیمات</button>
-      <button class="tab" data-tab="seed" type="button">قرعه</button>
-      <button class="tab" data-tab="train" type="button">آموزش مدل</button>
-      <button class="tab" data-tab="test" type="button">تست و برچسب</button>
-      <button class="tab" data-tab="save" type="button">ورود و ذخیره</button>
     </nav>
 
     <main>
@@ -48,7 +43,7 @@
 
       <section id="panel-bought" class="panel">
         <div class="sheet-toolbar">
-          <input id="bought-search" type="search" placeholder="جستجو: شماره عکس، مالک..." />
+          <input id="bought-search" type="search" placeholder="جستجو: شماره عکس، تیم..." />
         </div>
         <div class="sheet-wrap">
           <table class="sheet-table" id="bought-table" dir="rtl"></table>
@@ -81,7 +76,7 @@
 
       <section id="panel-photos" class="panel">
         <div class="sheet-toolbar">
-          <input id="photo-search" type="search" placeholder="جستجو: شماره عکس، مالک..." />
+          <input id="photo-search" type="search" placeholder="جستجو: شماره عکس..." />
         </div>
         <div class="sheet-wrap">
           <table class="sheet-table" id="photo-table" dir="rtl"></table>
@@ -185,118 +180,8 @@
         </details>
       </section>
 
-      <section id="panel-seed" class="panel">
-        <div class="seed-card">
-          <p class="eyebrow">گزینه سید</p>
-          <h2>۱، ۲ یا ۳ را بزن</h2>
-          <p class="summary">۱ از ۱ تا ۲۰ · ۲ از ۲۱ تا ۸۰ · ۳ از ۸۱ تا ۱۰۰</p>
-          <div class="seed-options">
-            <button type="button" class="seed-opt" data-seed="1">
-              ۱
-              <span>۱ تا ۲۰</span>
-            </button>
-            <button type="button" class="seed-opt" data-seed="2">
-              ۲
-              <span>۲۱ تا ۸۰</span>
-            </button>
-            <button type="button" class="seed-opt" data-seed="3">
-              ۳
-              <span>۸۱ تا ۱۰۰</span>
-            </button>
-          </div>
-          <p class="error" id="seed-error" hidden></p>
-          <p class="seed-result" id="seed-result">هنوز عددی تولید نشده.</p>
-        </div>
-      </section>
+          </main>
 
-      <section id="panel-train" class="panel">
-        <div class="classes" id="classes"></div>
-        <section class="train-bar">
-          <div class="sliders">
-            <label>
-              دور آموزش
-              <input id="epochs" type="range" min="3" max="30" value="12" />
-              <b id="epochs-val">۱۲</b>
-            </label>
-            <label>
-              اندازه بچ
-              <input id="batch" type="range" min="2" max="16" value="8" />
-              <b id="batch-val">۸</b>
-            </label>
-          </div>
-          <button id="train-btn" class="primary" type="button">شروع آموزش</button>
-          <div class="progress-wrap">
-            <div class="bar"><i id="progress"></i></div>
-            <p id="train-log">برای هر دسته عکس گروهی بریز، بعد آموزش را بزن. عکس‌های خریده‌شده گروه‌ها هم خودکار به دیتاست سراسری اضافه می‌شوند.</p>
-          </div>
-        </section>
-      </section>
-
-      <section id="panel-test" class="panel">
-        <div class="drop big" id="test-drop">
-          <strong>عکس‌های تست را همین‌جا رها کن</strong>
-          <p>چند فایل با هم، یا کل پوشه. بعد برچسب می‌خورند.</p>
-          <div class="row">
-            <label class="ghost">
-              انتخاب گروهی فایل
-              <input id="test-files" type="file" accept="image/*" multiple hidden />
-            </label>
-            <label class="ghost">
-              انتخاب پوشه
-              <input id="test-folder" type="file" webkitdirectory directory multiple hidden />
-            </label>
-            <button id="label-btn" class="primary" type="button">برچسب بزن</button>
-            <button id="export-btn" class="ghost-btn" type="button">خروجی CSV</button>
-            <button id="clear-test" class="ghost-btn" type="button">پاک کردن لیست</button>
-          </div>
-        </div>
-        <p class="summary" id="test-summary">۰ فایل تست</p>
-        <div class="results" id="results"></div>
-      </section>
-
-      <section id="panel-save" class="panel">
-        <div id="login-box" class="login-card">
-          <p class="eyebrow">ورود برای ذخیره عکس</p>
-          <form id="login-form">
-            <label>
-              نام کاربری
-              <input id="login-user" type="text" autocomplete="username" required />
-            </label>
-            <label>
-              رمز
-              <input id="login-pass" type="password" autocomplete="current-password" required />
-            </label>
-            <p class="error" id="login-error" hidden></p>
-            <button class="primary" type="submit">ورود</button>
-          </form>
-        </div>
-
-        <div id="save-box" hidden>
-          <div class="userbar">
-            <span id="who"></span>
-            <button id="logout-btn" class="ghost-btn" type="button">خروج</button>
-          </div>
-          <div class="drop big" id="album-drop">
-            <strong>عکس‌هایت را ذخیره کن</strong>
-            <p>روی دیسک می‌مانند و با بستن سایت پاک نمی‌شوند.</p>
-            <div class="row">
-              <label class="ghost">
-                انتخاب گروهی فایل
-                <input id="album-files" type="file" accept="image/*" multiple hidden />
-              </label>
-              <label class="ghost">
-                انتخاب پوشه
-                <input id="album-folder" type="file" webkitdirectory directory multiple hidden />
-              </label>
-              <button id="clear-album" class="ghost-btn" type="button">خالی کردن آلبوم</button>
-            </div>
-          </div>
-          <p class="summary" id="album-summary">۰ عکس</p>
-          <div class="album-grid" id="album-grid"></div>
-        </div>
-      </section>
-    </main>
-
-    <script src="/app.js?v=4"></script>
+    <script src="/app.js?v=5"></script>
   </body>
 </html>
