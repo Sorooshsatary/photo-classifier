@@ -4,22 +4,26 @@
     <meta charset="UTF-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1" />
     <title>مسابقه خرید و فروش عکس</title>
-    <link rel="stylesheet" href="/style.css?v=3" />
+    <link rel="preconnect" href="https://fonts.googleapis.com" />
+    <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+    <link href="https://fonts.googleapis.com/css2?family=Vazirmatn:wght@400;500;700;800;900&display=swap" rel="stylesheet" />
+    <link rel="stylesheet" href="/style.css?v=4" />
   </head>
   <body>
-    <div class="grain"></div>
     <header class="top">
-      <div class="brand">
-        <div class="mark" aria-hidden="true">
-          <span></span><span></span><span></span>
-        </div>
-        <div>
-          <p class="eyebrow">مسابقه خرید و فروش عکس · دیتابیس داخلی · بدون گوگل‌شیت</p>
-          <h1>مسابقه خرید و فروش عکس</h1>
-        </div>
-      </div>
+      <h1>مسابقه خرید و فروش عکس</h1>
+      <p class="subtitle">هر تیم با سرمایه‌اش عکس می‌خرد، دارایی جمع می‌کند و روی مجموعه تست سنجیده می‌شود.</p>
       <p class="status" id="status">در حال بارگذاری...</p>
     </header>
+
+    <div class="stats" id="stats-bar">
+      <div class="stat"><span>تیم‌ها</span><b id="stat-teams">—</b></div>
+      <div class="stat"><span>عکس‌ها</span><b id="stat-photos">—</b></div>
+      <div class="stat"><span>آزاد</span><b id="stat-free">—</b></div>
+      <div class="stat"><span>فروخته‌شده</span><b id="stat-sold">—</b></div>
+      <div class="stat"><span>عکس تست</span><b id="stat-test">—</b></div>
+      <div class="stat"><span>مجموع ارزش خالص</span><b id="stat-worth">—</b></div>
+    </div>
 
     <nav class="tabs" role="tablist">
       <button class="tab on" data-tab="comp" type="button">مسابقه</button>
@@ -32,8 +36,6 @@
 
     <main>
       <section id="panel-comp" class="panel on">
-        <p class="summary" id="comp-summary">در حال خواندن دیتابیس مسابقه...</p>
-
         <div class="comp-grid">
           <div class="class-card" style="min-height:0">
             <h2>تنظیمات مسابقه</h2>
@@ -86,7 +88,7 @@
         <div class="row" style="justify-content:flex-start">
           <select id="detail-group"></select>
           <button id="detail-btn" class="ghost-btn" type="button">نمایش دارایی</button>
-          <button id="delete-group-btn" class="ghost-btn" type="button">حذف این تیم</button>
+          <button id="delete-group-btn" class="ghost-btn danger" type="button">حذف این تیم</button>
         </div>
         <p class="summary" id="detail-summary"></p>
         <div class="sheet-wrap">
@@ -251,6 +253,6 @@
       </section>
     </main>
 
-    <script src="/app.js?v=3"></script>
+    <script src="/app.js?v=4"></script>
   </body>
 </html>

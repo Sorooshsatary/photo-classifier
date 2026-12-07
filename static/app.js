@@ -391,13 +391,19 @@ Promise.all([refresh(), checkSession(), loadCompetition()]).catch((err) => {
 async function loadCompetition() {
   const data = await api("/api/competition/state");
   state.comp = data;
-  $("#comp-summary").textContent =
-    `${toFa(data.photos_total)} عکس در all-photo · ${toFa(data.photos_available)} آزاد · ${toFa(data.photos_sold)} فروخته‌شده · ${toFa(data.test_total)} عکس در پوشه test · ${toFa(data.groups_count)} گروه`;
   $("#set-capital").value = data.settings.starting_capital;
   $("#set-price").value = data.settings.default_photo_price;
   $("#set-sellback").value = data.settings.sellback_rate;
   const groups = await api("/api/competition/groups");
   state.compGroups = groups.groups || [];
+  // نوار ۶ آماره بالای صفحه — مثل اسپیس
+  const totalWorth = state.compGroups.reduce((s, g) => s + (g.net_worth || 0), 0);
+  $("#stat-teams").textContent = toFa(data.groups_count);
+  $("#stat-photos").textContent = toFa(data.photos_total);
+  $("#stat-free").textContent = toFa(data.photos_available);
+  $("#stat-sold").textContent = toFa(data.photos_sold);
+  $("#stat-test").textContent = toFa(data.test_total);
+  $("#stat-worth").textContent = toFa(Math.round(totalWorth));
   const opts = state.compGroups.map((g) => `<option value="${g.id}">${escapeHtml(g.id)}</option>`).join("");
   $("#buy-group").innerHTML = opts;
   $("#detail-group").innerHTML = opts;
@@ -417,9 +423,9 @@ function renderLeaderboard() {
   $("#leader-table").innerHTML = `
     <thead><tr><th>رتبه</th><th>گروه</th><th>موجودی نقد</th><th>عکس‌ها</th><th>ارزش دارایی</th><th>ارزش خالص</th><th>بهترین دقت تست</th></tr></thead>
     <tbody>${state.compGroups.map((g) => `<tr>
-      <td>${toFa(g.rank)}</td><td>${escapeHtml(g.id)}</td>
+      <td><span class="rank-circle${g.rank <= 3 ? " top" : ""}">${toFa(g.rank)}</span></td><td>${escapeHtml(g.id)}</td>
       <td>${toFa(Math.round(g.cash))}</td><td>${toFa(g.holdings_count)}</td>
-      <td>${toFa(Math.round(g.holdings_value))}</td><td>${toFa(Math.round(g.net_worth))}</td>
+      <td>${toFa(Math.round(g.holdings_value))}</td><td class="worth">${toFa(Math.round(g.net_worth))}</td>
       <td>${g.best_accuracy == null ? "—" : toFa(Math.round(g.best_accuracy * 100)) + "٪"}</td>
     </tr>`).join("") || `<tr><td colspan="7">هنوز گروهی نیست.</td></tr>`}</tbody>`;
 }
@@ -433,7 +439,7 @@ function renderPhotos() {
       <td>${toFa(p.number)}</td>
       <td><img src="/api/competition/photos/${p.number}/image" alt="" style="width:56px;height:56px;object-fit:cover;border-radius:10px" /></td>
       <td>${toFa(Math.round(p.price))}</td>
-      <td>${p.status === "sold" ? "فروخته‌شده" : "آزاد"}</td>
+      <td>${p.status === "sold" ? `<span class="badge sold">فروخته‌شده</span>` : `<span class="badge free">آزاد</span>`}</td>
       <td>${escapeHtml(p.owner || "—")}</td><td>${toFa(p.class_index + 1)}</td>
     </tr>`).join("") || `<tr><td colspan="6">عکسی در all-photo نیست.</td></tr>`}</tbody>`;
 }
@@ -443,7 +449,7 @@ function renderLedger(items) {
     <thead><tr><th>گروه</th><th>شماره عکس</th><th>نوع</th><th>قیمت</th><th>موجودی بعد</th><th>تاریخ</th></tr></thead>
     <tbody>${items.map((t) => `<tr>
       <td>${escapeHtml(t.group_id)}</td><td>${toFa(t.photo_number)}</td>
-      <td>${t.type === "buy" ? "خرید" : "فروش"}</td><td>${toFa(Math.round(t.price))}</td>
+      <td>${t.type === "buy" ? `<span class="badge free">خرید</span>` : `<span class="badge sold">فروش به بانک</span>`}</td><td>${toFa(Math.round(t.price))}</td>
       <td>${toFa(Math.round(t.balance_after))}</td><td>${escapeHtml((t.created_at || "").slice(0, 19))}</td>
     </tr>`).join("") || `<tr><td colspan="6">هنوز خریدی ثبت نشده.</td></tr>`}</tbody>`;
 }
