@@ -310,6 +310,24 @@ h1 { margin: 0; font-size: 24px; font-weight: 900; line-height: 1.4; }
 }
 .rank-circle.top { background: var(--amber); color: #fff; }
 .worth { color: var(--amber); font-weight: 800; font-size: 18px; font-variant-numeric: tabular-nums; }
+
+/* جدول امتیاز کارتی — مثل اسپیس */
+.leader-list { display: grid; gap: 12px; }
+.leader-row {
+  display: flex;
+  align-items: center;
+  gap: 14px;
+  background: var(--surface);
+  border: 1px solid var(--border);
+  border-radius: var(--radius);
+  padding: 14px 16px;
+}
+.leader-main { flex: 1; min-width: 0; }
+.leader-main b { display: block; font-size: 18px; font-weight: 800; }
+.leader-main span { color: var(--dim); font-size: 14px; }
+.leader-worth { text-align: left; flex-shrink: 0; }
+.leader-worth span { display: block; font-size: 12px; color: var(--dim); }
+.leader-worth b { font-size: 20px; font-weight: 800; color: var(--amber); font-variant-numeric: tabular-nums; }
 .badge {
   display: inline-block;
   border-radius: 999px;

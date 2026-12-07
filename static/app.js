@@ -10,6 +10,7 @@ const state = {
   compPhotos: [],
   compGroups: [],
   photoSearch: "",
+  leaderSearch: "",
 };
 
 function isImage(file) {
@@ -420,14 +421,13 @@ async function loadCompetition() {
 }
 
 function renderLeaderboard() {
-  $("#leader-table").innerHTML = `
-    <thead><tr><th>رتبه</th><th>گروه</th><th>موجودی نقد</th><th>عکس‌ها</th><th>ارزش دارایی</th><th>ارزش خالص</th><th>بهترین دقت تست</th></tr></thead>
-    <tbody>${state.compGroups.map((g) => `<tr>
-      <td><span class="rank-circle${g.rank <= 3 ? " top" : ""}">${toFa(g.rank)}</span></td><td>${escapeHtml(g.id)}</td>
-      <td>${toFa(Math.round(g.cash))}</td><td>${toFa(g.holdings_count)}</td>
-      <td>${toFa(Math.round(g.holdings_value))}</td><td class="worth">${toFa(Math.round(g.net_worth))}</td>
-      <td>${g.best_accuracy == null ? "—" : toFa(Math.round(g.best_accuracy * 100)) + "٪"}</td>
-    </tr>`).join("") || `<tr><td colspan="7">هنوز گروهی نیست.</td></tr>`}</tbody>`;
+  const q = (state.leaderSearch || "").trim();
+  const groups = state.compGroups.filter((g) => !q || String(g.id).includes(q));
+  $("#leader-table").innerHTML = groups.map((g) => `<div class="leader-row">
+      <span class="rank-circle${g.rank <= 3 ? " top" : ""}">${toFa(g.rank)}</span>
+      <div class="leader-main"><b>${escapeHtml(g.id)}</b><span>نقد: ${toFa(Math.round(g.cash))} · عکس: ${toFa(g.holdings_count)} · ارزش عکس‌ها: ${toFa(Math.round(g.holdings_value))}${g.best_accuracy == null ? "" : " · دقت: " + toFa(Math.round(g.best_accuracy * 100)) + "٪"}</span></div>
+      <div class="leader-worth"><span>ارزش خالص</span><b>${toFa(Math.round(g.net_worth))}</b></div>
+    </div>`).join("") || `<div class="leader-row">تیمی پیدا نشد.</div>`;
 }
 
 function renderPhotos() {
@@ -517,6 +517,7 @@ $("#delete-group-btn").addEventListener("click", async () => {
   } catch (ex) { alert(ex.message); }
 });
 $("#photo-search").addEventListener("input", (e) => { state.photoSearch = e.target.value; renderPhotos(); });
+$("#leader-search").addEventListener("input", (e) => { state.leaderSearch = e.target.value; renderLeaderboard(); });
 $("#train-group-btn").addEventListener("click", async () => {
   const id = $("#test-group").value;
   if (!id) { alert("برای آموزش مدل گروه، اول یک گروه انتخاب کن."); return; }
