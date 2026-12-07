@@ -468,7 +468,8 @@ def competition_test_folder(group_id: str | None = Form(None)) -> dict:
         except Exception:
             row["thumb"] = ""
     accuracy = (correct / scored) if scored else None
-    run = competition.record_test_run(group_id, model_label, results, accuracy)
+    run = competition.record_test_run(group_id, model_label, results, accuracy,
+                                      correct=correct, scored=scored)
     counts: dict[str, int] = {name: 0 for name in model.class_names}
     for row in results:
         if row.get("index", -1) >= 0:

@@ -620,6 +620,8 @@ $("#test-folder-btn").addEventListener("click", async () => {
 async function showRunDataset() {
   const id = $("#run-group").value;
   if (!id) return;
+  $("#run-results").innerHTML = "";
+  $("#run-photos-summary").textContent = "عکس‌های تست";
   try {
     const d = await api(`/api/competition/groups/${encodeURIComponent(id)}/dataset`);
     $("#run-dataset").textContent =
@@ -652,6 +654,7 @@ $("#run-btn").addEventListener("click", async () => {
   const btn = $("#run-btn");
   btn.disabled = true;
   $("#run-results").innerHTML = "";
+  $("#run-photos-summary").textContent = "عکس‌های تست";
   $("#run-summary").textContent = "";
   const setProgress = (pct, msg) => {
     $("#run-progress").style.width = `${Math.max(0, Math.min(100, pct))}%`;
@@ -679,6 +682,7 @@ $("#run-btn").addEventListener("click", async () => {
     setProgress(100, "تمام شد.");
     const acc = data.accuracy == null ? "" : ` · دقت ${toFa(Math.round(data.accuracy * 100))}٪ روی ${toFa(data.scored)} عکس دارای برچسب واقعی (${toFa(data.correct)} درست)`;
     $("#run-summary").textContent = `${data.model} · ${toFa(data.results.length)} عکس تست${acc}`;
+    $("#run-photos-summary").textContent = `عکس‌های تست (${toFa(data.results.length)} عکس)`;
     $("#run-results").innerHTML = data.results.map((item) => {
       const ok = item.truth != null && item.index === item.truth;
       const truth = item.truth == null ? "؟" : escapeHtml(data.classes[item.truth]);

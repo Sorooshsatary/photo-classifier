@@ -109,11 +109,18 @@ def init_db() -> None:
                 id INTEGER PRIMARY KEY AUTOINCREMENT,
                 group_id TEXT, model TEXT NOT NULL, total INTEGER NOT NULL,
                 avg_confidence REAL, counts TEXT NOT NULL DEFAULT '{}',
-                accuracy REAL, created_at TEXT NOT NULL);
+                accuracy REAL, correct INTEGER NOT NULL DEFAULT 0,
+                scored INTEGER NOT NULL DEFAULT 0,
+                created_at TEXT NOT NULL);
             CREATE TABLE IF NOT EXISTS deleted_groups (
                 id TEXT PRIMARY KEY, deleted_at TEXT NOT NULL);
             """
         )
+        # مهاجرت دیتابیس‌های قدیمی: ستون‌های درست/دارای برچسب را اضافه کن
+        existing = [r[1] for r in conn.execute("PRAGMA table_info(test_runs)").fetchall()]
+        for col in ("correct", "scored"):
+            if col not in existing:
+                conn.execute(f"ALTER TABLE test_runs ADD COLUMN {col} INTEGER NOT NULL DEFAULT 0")
         for key, value in DEFAULT_SETTINGS.items():
             conn.execute(
                 "INSERT OR IGNORE INTO settings(key, value) VALUES(?, ?)", (key, value)
@@ -523,8 +530,15 @@ def ledger(group_id: str | None = None, limit: int = 200) -> list[dict]:
 
 
 def record_test_run(group_id: str | None, model: str, results: list[dict],
-                    accuracy: float | None) -> dict:
+                    accuracy: float | None, correct: int | None = None,
+                    scored: int | None = None) -> dict:
     init_db()
+    if correct is None or scored is None:
+        scored_calc = sum(1 for r in results if r.get("truth") is not None)
+        correct_calc = sum(1 for r in results
+                           if r.get("truth") is not None and r.get("index") == r["truth"])
+        scored = scored_calc if scored is None else scored
+        correct = correct_calc if correct is None else correct
     counts: dict[str, int] = {}
     confs = [r["confidence"] for r in results if r.get("confidence")]
     for r in results:
@@ -532,15 +546,16 @@ def record_test_run(group_id: str | None, model: str, results: list[dict],
     with _lock, _connect() as conn:
         cur = conn.execute(
             "INSERT INTO test_runs(group_id, model, total, avg_confidence, counts, "
-            "accuracy, created_at) VALUES(?, ?, ?, ?, ?, ?, ?)",
+            "accuracy, correct, scored, created_at) VALUES(?, ?, ?, ?, ?, ?, ?, ?, ?)",
             (group_id, model, len(results),
              sum(confs) / len(confs) if confs else None,
              json.dumps(counts, ensure_ascii=False),
-             accuracy, _now()),
+             accuracy, correct, scored, _now()),
         )
         run_id = cur.lastrowid
     return {"id": run_id, "group_id": group_id, "model": model,
-            "total": len(results), "counts": counts, "accuracy": accuracy}
+            "total": len(results), "counts": counts, "accuracy": accuracy,
+            "correct": correct, "scored": scored}
 
 
 def list_test_runs(limit: int = 20) -> list[dict]:
