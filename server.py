@@ -17,7 +17,7 @@ from starlette.middleware.sessions import SessionMiddleware
 
 import competition
 from accounts import USER_RE, load_users
-from model_engine import MODEL_ARCHS, SUPPORTED_EXTS, ImageClassifier, list_images
+from model_engine import MODEL_ARCHS, SEED, SUPPORTED_EXTS, ImageClassifier, list_images
 from competition import ALL_PHOTO, GROUP_DATASET, TEST_DIR, parse_numbers, parse_photo_number
 
 ROOT = Path(__file__).resolve().parent
@@ -44,6 +44,7 @@ SEED_RANGES = {
 
 classifier = ImageClassifier(MODELS)
 train_lock = threading.Lock()
+train_exec_lock = threading.Lock()
 train_state = {
     "running": False,
     "epoch": 0,
@@ -363,7 +364,8 @@ def competition_export():
 @app.post("/api/competition/train/{group_id}")
 def competition_train_group(group_id: str, epochs: int = Form(12),
                             batch_size: int = Form(8),
-                            arch: str = Form("small_cnn")) -> dict:
+                            arch: str = Form("small_cnn"),
+                            seed: int = Form(SEED)) -> dict:
     if arch not in MODEL_ARCHS:
         raise HTTPException(400, f"مدل نامعتبر: {arch}")
     epochs = max(3, min(40, int(epochs)))
@@ -387,12 +389,17 @@ def competition_train_group(group_id: str, epochs: int = Form(12),
 
     def work() -> None:
         try:
-            metrics = group_classifier.train(
-                dataset_root, epochs=epochs, batch_size=batch_size,
-                progress=lambda e, total, msg: state.update(
-                    {"epoch": e, "total": total, "message": msg}),
-                arch=arch,
-            )
+            if train_exec_lock.locked():
+                state["message"] = "در صف انتظار آموزش..."
+            with train_exec_lock:
+                state["message"] = f"شروع آموزش ({MODEL_ARCHS[arch]['label']})..."
+                metrics = group_classifier.train(
+                    dataset_root, epochs=epochs, batch_size=batch_size,
+                    progress=lambda e, total, msg: state.update(
+                        {"epoch": e, "total": total, "message": msg}),
+                    arch=arch,
+                    seed=seed,
+                )
             state.update({"metrics": metrics, "done": True, "message": "آموزش مدل گروه تمام شد."})
         except Exception as exc:
             state["error"] = str(exc)
@@ -578,6 +585,7 @@ def class_image(index: int, name: str):
 def start_train(
     epochs: int = Form(12),
     batch_size: int = Form(8),
+    seed: int = Form(SEED),
 ) -> dict:
     epochs = max(3, min(40, int(epochs)))
     batch_size = max(2, min(16, int(batch_size)))
@@ -598,14 +606,19 @@ def start_train(
 
     def work() -> None:
         try:
-            metrics = classifier.train(
-                DATASET,
-                epochs=epochs,
-                batch_size=batch_size,
-                progress=lambda e, total, msg: train_state.update(
-                    {"epoch": e, "total": total, "message": msg}
-                ),
-            )
+            if train_exec_lock.locked():
+                train_state["message"] = "در صف انتظار آموزش..."
+            with train_exec_lock:
+                train_state["message"] = "شروع آموزش..."
+                metrics = classifier.train(
+                    DATASET,
+                    epochs=epochs,
+                    batch_size=batch_size,
+                    progress=lambda e, total, msg: train_state.update(
+                        {"epoch": e, "total": total, "message": msg}
+                    ),
+                    seed=seed,
+                )
             train_state.update({"metrics": metrics, "done": True, "message": "آموزش تمام شد."})
         except Exception as exc:
             train_state["error"] = str(exc)

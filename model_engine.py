@@ -8,7 +8,7 @@ from typing import Callable
 from PIL import Image
 import torch
 from torch import nn
-from torch.utils.data import DataLoader, WeightedRandomSampler
+from torch.utils.data import DataLoader, Subset
 from torchvision import datasets, models, transforms
 
 IMAGE_SIZE = 128
@@ -105,7 +105,6 @@ def train_transforms(image_size: int = IMAGE_SIZE) -> transforms.Compose:
             transforms.Resize((image_size + 24, image_size + 24)),
             transforms.RandomCrop(image_size),
             transforms.RandomHorizontalFlip(),
-            transforms.ColorJitter(0.2, 0.2, 0.2, 0.05),
             transforms.RandomRotation(12),
             transforms.ToTensor(),
             transforms.Normalize([0.485, 0.456, 0.406], [0.229, 0.224, 0.225]),
@@ -200,7 +199,8 @@ class ImageClassifier:
         should_stop: Callable[[], bool] | None = None,
         arch: str = "small_cnn",
         seed: int = SEED,
-    ) -> dict[str, float]:
+        eval_paths: list[Path] | None = None,
+    ) -> dict[str, object]:
         if arch not in MODEL_ARCHS:
             raise ValueError(f"معماری مدل پشتیبانی نمی‌شود: {arch}")
         if not dataset_root.exists():
@@ -221,15 +221,22 @@ class ImageClassifier:
         if min(counts) < 1:
             raise ValueError("حداقل ۱ عکس در هر دسته لازم است.")
 
-        weights = [1.0 / counts[label] for _, label in dataset.samples]
-        sampler_gen = torch.Generator().manual_seed(seed)
-        sampler = WeightedRandomSampler(
-            weights, num_samples=len(dataset), replacement=True, generator=sampler_gen
-        )
+        by_class: list[list[int]] = [[], [], []]
+        for idx, (_, label) in enumerate(dataset.samples):
+            by_class[label].append(idx)
+        max_count = max(len(c) for c in by_class)
+        balanced_indices: list[int] = []
+        for cls_indices in by_class:
+            # تضمین حضور همهٔ عکس‌های خریده‌شده در هر دور، همراه با متوازن‌سازی دسته‌ها
+            repeats, rem = divmod(max_count, len(cls_indices))
+            balanced_indices.extend(cls_indices * repeats + cls_indices[:rem])
+        balanced_dataset = Subset(dataset, balanced_indices)
+        loader_gen = torch.Generator().manual_seed(seed)
         loader = DataLoader(
-            dataset,
-            batch_size=max(1, min(batch_size, len(dataset))),
-            sampler=sampler,
+            balanced_dataset,
+            batch_size=max(1, min(batch_size, len(balanced_dataset))),
+            shuffle=True,
+            generator=loader_gen,
             num_workers=0,
         )
 
@@ -240,6 +247,8 @@ class ImageClassifier:
 
         last_acc = 0.0
         last_loss = 0.0
+        trace: list[dict] = []
+        eval_tfm = eval_transforms(image_size) if eval_paths else None
         for epoch in range(1, epochs + 1):
             if should_stop and should_stop():
                 raise RuntimeError("آموزش متوقف شد.")
@@ -277,13 +286,43 @@ class ImageClassifier:
                     epochs,
                     f"دور {epoch}/{epochs}  |  دقت آموزش: {last_acc:.0%}  |  خطا: {last_loss:.3f}",
                 )
+            if eval_paths and eval_tfm is not None:
+                model.eval()
+                t_correct = 0
+                t_scored = 0
+                with torch.no_grad():
+                    for path in eval_paths:
+                        parent = path.parent.name
+                        if not parent.startswith("class_"):
+                            continue
+                        try:
+                            truth = int(parent.split("_", 1)[1])
+                        except ValueError:
+                            continue
+                        image = Image.open(path).convert("RGB")
+                        tensor = eval_tfm(image).unsqueeze(0).to(device())
+                        pred = int(model(tensor).argmax(dim=1).item())
+                        t_scored += 1
+                        if pred == truth:
+                            t_correct += 1
+                trace.append({
+                    "epoch": epoch,
+                    "train_acc": round(last_acc * 100.0, 2),
+                    "train_loss": round(last_loss, 4),
+                    "test_correct": t_correct,
+                    "test_scored": t_scored,
+                    "test_acc": round((t_correct / t_scored) * 100.0, 2) if t_scored else None,
+                })
 
         model.eval()
         self.arch = arch
         self.model = model
         self.save()
         self.save_labels()
-        return {"accuracy": last_acc, "loss": last_loss}
+        out: dict[str, object] = {"accuracy": last_acc, "loss": last_loss}
+        if eval_paths:
+            out["trace"] = trace
+        return out
 
     def predict_paths(self, paths: list[Path]) -> list[dict]:
         if self.model is None:
