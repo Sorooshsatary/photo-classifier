@@ -237,7 +237,6 @@ class ImageClassifier:
             balanced_dataset,
             batch_size=eff_batch,
             shuffle=True,
-            drop_last=len(balanced_dataset) > eff_batch,
             generator=loader_gen,
             num_workers=0,
         )
@@ -247,7 +246,7 @@ class ImageClassifier:
         trainable_params = [p for p in model.parameters() if p.requires_grad]
         optimizer = torch.optim.AdamW(trainable_params, lr=1e-3, weight_decay=1e-4)
         scheduler = torch.optim.lr_scheduler.CosineAnnealingLR(
-            optimizer, T_max=max(epochs, 1), eta_min=1e-5
+            optimizer, T_max=max(epochs, 1), eta_min=3e-4
         )
 
         last_acc = 0.0
