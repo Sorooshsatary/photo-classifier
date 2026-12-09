@@ -244,6 +244,9 @@ class ImageClassifier:
         criterion = nn.CrossEntropyLoss()
         trainable_params = [p for p in model.parameters() if p.requires_grad]
         optimizer = torch.optim.AdamW(trainable_params, lr=1e-3, weight_decay=1e-4)
+        scheduler = torch.optim.lr_scheduler.CosineAnnealingLR(
+            optimizer, T_max=max(epochs, 1), eta_min=1e-5
+        )
 
         last_acc = 0.0
         last_loss = 0.0
@@ -280,6 +283,7 @@ class ImageClassifier:
                 seen += images.size(0)
             last_loss = running_loss / max(seen, 1)
             last_acc = correct / max(seen, 1)
+            scheduler.step()
             if progress:
                 progress(
                     epoch,
