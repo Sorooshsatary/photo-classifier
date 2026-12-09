@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import json
+import random
 from pathlib import Path
 from typing import Callable
 
@@ -11,6 +12,7 @@ from torch.utils.data import DataLoader, WeightedRandomSampler
 from torchvision import datasets, models, transforms
 
 IMAGE_SIZE = 128
+SEED = 42
 MODEL_NAME = "image_classifier.pt"
 LABELS_NAME = "labels.json"
 SUPPORTED_EXTS = {".jpg", ".jpeg", ".png", ".webp", ".bmp", ".gif"}
@@ -20,6 +22,15 @@ MODEL_ARCHS = {
     "mobilenet_v3": {"label": "MobileNetV3", "image_size": 224},
     "resnet18": {"label": "ResNet18", "image_size": 224},
 }
+
+
+def _set_seed(seed: int) -> None:
+    random.seed(seed)
+    torch.manual_seed(seed)
+    if torch.cuda.is_available():
+        torch.cuda.manual_seed_all(seed)
+    torch.backends.cudnn.deterministic = True
+    torch.backends.cudnn.benchmark = False
 
 
 def device() -> torch.device:
@@ -188,12 +199,14 @@ class ImageClassifier:
         progress: Callable[[int, int, str], None] | None = None,
         should_stop: Callable[[], bool] | None = None,
         arch: str = "small_cnn",
+        seed: int = SEED,
     ) -> dict[str, float]:
         if arch not in MODEL_ARCHS:
             raise ValueError(f"معماری مدل پشتیبانی نمی‌شود: {arch}")
         if not dataset_root.exists():
             raise ValueError("پوشه داده پیدا نشد.")
 
+        _set_seed(seed)
         image_size = MODEL_ARCHS[arch]["image_size"]
         transform = train_transforms(image_size)
         dataset = datasets.ImageFolder(str(dataset_root), transform=transform)
@@ -209,7 +222,10 @@ class ImageClassifier:
             raise ValueError("حداقل ۱ عکس در هر دسته لازم است.")
 
         weights = [1.0 / counts[label] for _, label in dataset.samples]
-        sampler = WeightedRandomSampler(weights, num_samples=len(dataset), replacement=True)
+        sampler_gen = torch.Generator().manual_seed(seed)
+        sampler = WeightedRandomSampler(
+            weights, num_samples=len(dataset), replacement=True, generator=sampler_gen
+        )
         loader = DataLoader(
             dataset,
             batch_size=max(1, min(batch_size, len(dataset))),
