@@ -326,20 +326,26 @@ function resultCard(item, classes) {
     </article>`;
 }
 
+function parseRunArch(modelLabel) {
+  const m = String(modelLabel || "").match(/\(([^)]+)\)\s*$/);
+  return m ? m[1] : "SmallCNN";
+}
+
 async function renderRunHistory() {
   const id = $("#run-group").value;
   const data = await api("/api/competition/test-runs");
   const items = (data.items || []).filter((r) => !id || r.group_id === id);
   $("#run-history").innerHTML = `
-    <thead><tr><th>تاریخ</th><th>مدل</th><th>دقت</th><th>درست / دارای برچسب</th><th>دور آموزش</th><th></th></tr></thead>
+    <thead><tr><th>تاریخ</th><th>مدل</th><th>معماری</th><th>دقت</th><th>درست / دارای برچسب</th><th>دور آموزش</th><th></th></tr></thead>
     <tbody>${items.map((r) => `<tr>
       <td>${fmtLocal(r.created_at)}</td>
       <td>${escapeHtml(r.model || "")}</td>
+      <td>${escapeHtml(parseRunArch(r.model))}</td>
       <td>${r.accuracy == null ? "—" : toFa(Math.round(r.accuracy * 100)) + "٪"}</td>
       <td>${toFa(r.correct || 0)} / ${toFa(r.scored || 0)}</td>
       <td>${r.epochs == null ? "—" : toFa(r.epochs)}</td>
       <td><button class="mini" type="button" data-run-id="${r.id}">عکس‌ها</button></td>
-    </tr>`).join("") || `<tr><td colspan="6">هنوز تستی برای این تیم ثبت نشده.</td></tr>`}</tbody>`;
+    </tr>`).join("") || `<tr><td colspan="7">هنوز تستی برای این تیم ثبت نشده.</td></tr>`}</tbody>`;
 }
 
 // دیدن عکس‌های یک اجرای قبلی از جدول

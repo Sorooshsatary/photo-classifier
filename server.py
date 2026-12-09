@@ -439,7 +439,7 @@ def competition_test_folder(group_id: str | None = Form(None),
     if group_id:
         model = ImageClassifier(MODELS / f"group_{group_id}")
         arch_info = MODEL_ARCHS.get(model.arch)
-        if model.arch != "small_cnn" and arch_info:
+        if arch_info:
             model_label = f"مدل گروه {group_id} ({arch_info['label']})"
         else:
             model_label = f"مدل گروه {group_id}"
