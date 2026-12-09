@@ -6,15 +6,10 @@ ENV PYTHONDONTWRITEBYTECODE=1 \
 
 WORKDIR /app
 
-RUN apt-get update && apt-get install -y --no-install-recommends \
-        libglib2.0-0 \
-        libgl1 \
-    && rm -rf /var/lib/apt/lists/*
-
 COPY requirements.txt .
 RUN pip install --upgrade pip \
-    && pip install torch==2.7.0 torchvision==0.22.0 \
-        --index-url https://download.pytorch.org/whl/cpu \
+    && pip install torch==2.7.0+cpu torchvision==0.22.0+cpu \
+        --extra-index-url https://download.pytorch.org/whl/cpu \
     && pip install -r requirements.txt
 
 COPY server.py model_engine.py competition.py accounts.py passwords.xlsx ./

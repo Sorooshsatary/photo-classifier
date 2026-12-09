@@ -289,15 +289,7 @@ def competition_group(group_id: str) -> dict:
 def competition_create_group(group_id: str = Form(...), name: str = Form(""),
                              capital: float | None = Form(None)) -> dict:
     try:
-        group = competition.ensure_group(group_id, name or None)
-        if capital is not None:
-            # سرمایه شروع گروه تازه‌ساخته را تنظیم کن
-            import sqlite3 as _s
-            with _s.connect(competition.DB_PATH) as conn:
-                conn.execute("UPDATE groups SET cash=?, starting_capital=? WHERE id=?",
-                             (float(capital), float(capital), group["id"]))
-            group = competition.group_portfolio(group["id"])
-        return group
+        return competition.create_group(group_id, name or None, capital)
     except ValueError as exc:
         raise HTTPException(400, str(exc))
 
@@ -316,9 +308,12 @@ def competition_delete_group(group_id: str) -> dict:
 def competition_settings(starting_capital: float | None = Form(None),
                          default_photo_price: float | None = Form(None),
                          sellback_rate: float | None = Form(None)) -> dict:
-    return competition.set_settings(starting_capital=starting_capital,
-                                    default_photo_price=default_photo_price,
-                                    sellback_rate=sellback_rate)
+    try:
+        return competition.set_settings(starting_capital=starting_capital,
+                                        default_photo_price=default_photo_price,
+                                        sellback_rate=sellback_rate)
+    except ValueError as exc:
+        raise HTTPException(400, str(exc))
 
 
 @app.post("/api/competition/photos/{number}/price")
@@ -515,7 +510,7 @@ def competition_test_photos() -> dict:
 @app.get("/api/competition/test-photos/image")
 def competition_test_photo_image(file: str):
     path = (TEST_DIR / file).resolve()
-    if not str(path).startswith(str(TEST_DIR.resolve())) or not path.is_file():
+    if not path.is_relative_to(TEST_DIR.resolve()) or not path.is_file():
         raise HTTPException(404, "عکس پیدا نشد.")
     return FileResponse(path)
 

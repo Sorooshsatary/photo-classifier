@@ -46,7 +46,18 @@ function escapeHtml(text) {
   return String(text)
     .replaceAll("&", "&amp;")
     .replaceAll("<", "&lt;")
-    .replaceAll(">", "&gt;");
+    .replaceAll(">", "&gt;")
+    .replaceAll('"', "&quot;");
+}
+
+function setSelectOptions(el, html, fallback = "") {
+  const prev = el.value;
+  el.innerHTML = html;
+  if (prev && Array.from(el.options).some((o) => o.value === prev)) {
+    el.value = prev;
+  } else if (fallback !== undefined && Array.from(el.options).some((o) => o.value === fallback)) {
+    el.value = fallback;
+  }
 }
 
 loadCompetition().catch((err) => { $("#status").textContent = err.message; });
@@ -67,11 +78,11 @@ async function loadCompetition() {
   $("#stat-bought").textContent = toFa(data.photos_purchases);
   $("#stat-test").textContent = toFa(data.test_total);
   $("#stat-worth").textContent = toFa(Math.round(totalWorth));
-  const opts = state.compGroups.map((g) => `<option value="${g.id}">${escapeHtml(g.id)}</option>`).join("");
-  $("#buy-group").innerHTML = opts;
-  $("#detail-group").innerHTML = opts;
-  $("#test-group").innerHTML = `<option value="">مدل سراسری</option>` + opts;
-  $("#run-group").innerHTML = opts;
+  const opts = state.compGroups.map((g) => `<option value="${escapeHtml(g.id)}">${escapeHtml(g.id)}</option>`).join("");
+  setSelectOptions($("#buy-group"), opts);
+  setSelectOptions($("#detail-group"), opts);
+  setSelectOptions($("#test-group"), `<option value="">مدل سراسری</option>` + opts, "");
+  setSelectOptions($("#run-group"), opts);
   if (state.compGroups.length) showRunDataset(false);
   $("#buy-class").innerHTML = (data.classes || []).map((n, i) => `<option value="${i}">${escapeHtml(n)}</option>`).join("");
   renderLeaderboard();
@@ -211,9 +222,11 @@ $("#save-settings").addEventListener("click", async () => {
   body.append("starting_capital", $("#set-capital").value);
   body.append("default_photo_price", $("#set-price").value);
   body.append("sellback_rate", $("#set-sellback").value);
-  await api("/api/competition/settings", { method: "POST", body });
-  await loadCompetition();
-  alert("تنظیمات ذخیره شد.");
+  try {
+    await api("/api/competition/settings", { method: "POST", body });
+    await loadCompetition();
+    alert("تنظیمات ذخیره شد.");
+  } catch (ex) { alert(ex.message); }
 });
 $("#rescan-btn").addEventListener("click", async () => { await api("/api/competition/rescan", { method: "POST" }); await loadCompetition(); });
 $("#buy-btn").addEventListener("click", () => doBuyOrSell("buy"));
@@ -272,7 +285,7 @@ $("#test-folder-btn").addEventListener("click", async () => {
     $("#comp-test-summary").textContent = `${data.model} · ${toFa(data.results.length)} عکس تست${acc}`;
     $("#comp-test-results").innerHTML = data.results.map((item) => `<article class="result">
       <img src="${item.thumb || ""}" alt="" />
-      <div class="meta"><b>${item.label} · ${toFa(Math.round(item.confidence * 100))}٪</b>
+      <div class="meta"><b>${escapeHtml(item.label)} · ${toFa(Math.round(item.confidence * 100))}٪</b>
       <div>عکس ${item.number == null ? "؟" : toFa(item.number)} · ${escapeHtml(item.file || "")}</div></div>
     </article>`).join("");
     await loadCompetition();
@@ -301,13 +314,15 @@ async function showRunDataset(clearResults = true) {
 
 // کارت نتیجه یک عکس تست — هم برای اجرای تازه، هم برای دیدن اجرای قبلی از جدول
 function resultCard(item, classes) {
-  const ok = item.truth != null && item.index === item.truth;
+  const predIndex = item.index ?? item.predicted_index;
+  const photoNum = item.number ?? item.photo_number;
+  const ok = item.truth != null && predIndex === item.truth;
   const truth = item.truth == null ? "؟" : escapeHtml((classes || [])[item.truth] || ("دسته " + (item.truth + 1)));
   const thumb = item.thumb || `/api/competition/test-photos/image?file=${encodeURIComponent(item.file || "")}`;
   return `<article class="result">
       <img src="${thumb}" alt="" />
       <div class="meta"><b>${escapeHtml(item.label)} · ${toFa(Math.round((item.confidence || 0) * 100))}٪</b>
-      <div>عکس ${item.number == null ? "؟" : toFa(item.number)} · برچسب واقعی: ${truth} ${item.truth != null ? (ok ? "✅" : "❌") : ""}</div></div>
+      <div>عکس ${photoNum == null ? "؟" : toFa(photoNum)} · برچسب واقعی: ${truth} ${item.truth != null ? (ok ? "✅" : "❌") : ""}</div></div>
     </article>`;
 }
 

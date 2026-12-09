@@ -14,6 +14,7 @@
 """
 from __future__ import annotations
 
+import contextlib
 import json
 import re
 import shutil
@@ -75,12 +76,17 @@ def parse_numbers(text: str) -> list[int]:
     return sorted(set(out))
 
 
-def _connect() -> sqlite3.Connection:
+@contextlib.contextmanager
+def _connect():
     DATA_DIR.mkdir(parents=True, exist_ok=True)
     conn = sqlite3.connect(DB_PATH, check_same_thread=False)
     conn.row_factory = sqlite3.Row
     conn.execute("PRAGMA foreign_keys = ON")
-    return conn
+    try:
+        with conn:
+            yield conn
+    finally:
+        conn.close()
 
 
 def init_db() -> None:
@@ -179,14 +185,23 @@ def get_settings() -> dict:
 def set_settings(**kwargs) -> dict:
     init_db()
     allowed = {"starting_capital", "default_photo_price", "sellback_rate"}
+    parsed: dict[str, str] = {}
+    for key, value in kwargs.items():
+        if key not in allowed or value is None:
+            continue
+        num = float(value)
+        if key in ("starting_capital", "default_photo_price") and num < 0:
+            raise ValueError("مقدار نمی‌تواند منفی باشد.")
+        if key == "sellback_rate" and not (0.0 <= num <= 1.0):
+            raise ValueError("نرخ فروش برگشتی باید بین ۰ تا ۱ باشد.")
+        parsed[key] = str(num)
     with _lock, _connect() as conn:
-        for key, value in kwargs.items():
-            if key in allowed and value is not None:
-                conn.execute(
-                    "INSERT INTO settings(key, value) VALUES(?, ?) "
-                    "ON CONFLICT(key) DO UPDATE SET value=excluded.value",
-                    (key, str(float(value))),
-                )
+        for key, value in parsed.items():
+            conn.execute(
+                "INSERT INTO settings(key, value) VALUES(?, ?) "
+                "ON CONFLICT(key) DO UPDATE SET value=excluded.value",
+                (key, value),
+            )
     return get_settings()
 
 
@@ -260,6 +275,29 @@ def ensure_groups(group_ids) -> None:
         if str(gid).strip() in deleted:
             continue
         ensure_group(gid)
+
+
+def create_group(group_id: str, name: str | None = None,
+                 capital: float | None = None) -> dict:
+    """ساخت یک تیم جدید؛ اگر تیم از قبل فعال باشد خطا می‌دهد."""
+    init_db()
+    gid = str(group_id).strip()
+    if not gid:
+        raise ValueError("شناسه گروه خالی است.")
+    if capital is not None and float(capital) < 0:
+        raise ValueError("سرمایه شروع نمی‌تواند منفی باشد.")
+    settings = get_settings()
+    start_cap = float(capital) if capital is not None else settings["starting_capital"]
+    with _lock, _connect() as conn:
+        if conn.execute("SELECT 1 FROM groups WHERE id=?", (gid,)).fetchone() is not None:
+            raise ValueError(f"تیم «{gid}» از قبل وجود دارد.")
+        conn.execute("DELETE FROM deleted_groups WHERE id=?", (gid,))
+        conn.execute(
+            "INSERT INTO groups(id, name, cash, starting_capital, created_at) "
+            "VALUES(?, ?, ?, ?, ?)",
+            (gid, (name or "").strip() or gid, start_cap, start_cap, _now()),
+        )
+    return group_portfolio(gid)
 
 
 def delete_group(group_id: str) -> dict:
@@ -461,19 +499,19 @@ def buy_photos(group_id: str, numbers_text: str, class_index: int = 0,
             row = conn.execute("SELECT * FROM photos WHERE number=?", (number,)).fetchone()
             if row is None:
                 raise ValueError(f"عکس شماره {number} در all-photo نیست.")
+            source = ALL_PHOTO / row["rel_path"]
+            if not source.is_file():
+                raise ValueError(f"فایل عکس شماره {number} پیدا نشد.")
             price = float(price_override) if price_override is not None else float(row["price"])
             if price < 0:
                 raise ValueError("قیمت نمی‌تواند منفی باشد.")
             total += price
-            plan.append((dict(row), price))
+            plan.append((dict(row), price, source))
         if cash < total:
             raise ValueError(
                 f"موجودی گروه {cash:.0f} است ولی مجموع خرید {total:.0f} است.")
         bought = []
-        for photo, price in plan:
-            source = ALL_PHOTO / photo["rel_path"]
-            if not source.is_file():
-                raise ValueError(f"فایل عکس شماره {photo['number']} پیدا نشد.")
+        for photo, price, source in plan:
             cash -= price
             conn.execute(
                 "INSERT INTO holdings(group_id, photo_number, bought_price, "
@@ -505,8 +543,7 @@ def sell_photos(group_id: str, numbers_text: str) -> dict:
     with _lock, _connect() as conn:
         group = _group_row(conn, str(group_id).strip())
         cash = float(group["cash"])
-        sold = []
-        total = 0.0
+        plan = []
         for number in numbers:
             row = conn.execute(
                 "SELECT * FROM holdings WHERE group_id=? AND photo_number=? "
@@ -514,6 +551,10 @@ def sell_photos(group_id: str, numbers_text: str) -> dict:
             ).fetchone()
             if row is None:
                 raise ValueError(f"عکس شماره {number} مال این گروه نیست.")
+            plan.append((number, dict(row)))
+        sold = []
+        total = 0.0
+        for number, row in plan:
             price = float(row["bought_price"] or 0) * rate
             total += price
             cash += price
@@ -525,8 +566,8 @@ def sell_photos(group_id: str, numbers_text: str) -> dict:
                 (group["id"], number, price, cash, _now()),
             )
             remaining = conn.execute(
-                "SELECT COUNT(*) FROM holdings WHERE group_id=? AND photo_number=?",
-                (group["id"], number),
+                "SELECT COUNT(*) FROM holdings WHERE group_id=? AND photo_number=? AND class_index=?",
+                (group["id"], number, int(row["class_index"])),
             ).fetchone()[0]
             if not remaining:
                 _remove_from_datasets(group["id"], number, int(row["class_index"]))
