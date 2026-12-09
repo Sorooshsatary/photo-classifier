@@ -377,6 +377,7 @@ $("#run-btn").addEventListener("click", async () => {
     const body = new FormData();
     body.append("epochs", $("#run-epochs").value);
     body.append("batch_size", "8");
+    body.append("arch", $("#run-arch").value);
     await api(`/api/competition/train/${encodeURIComponent(id)}`, { method: "POST", body });
     const epochs = Number($("#run-epochs").value);
     let st = null;

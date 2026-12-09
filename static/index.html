@@ -158,6 +158,11 @@
         <p class="summary">تیم را انتخاب کن؛ مدل فقط با عکس‌هایی که همان تیم خریده آموزش می‌بیند و بعد هر ۶۰ عکس تست روی آن اجرا می‌شود.</p>
         <div class="row" style="justify-content:flex-start">
           <select id="run-group"></select>
+          <select id="run-arch">
+            <option value="small_cnn">SmallCNN (پیش‌فرض)</option>
+            <option value="mobilenet_v3">MobileNetV3 (Transfer Learning)</option>
+            <option value="resnet18">ResNet18 (Transfer Learning)</option>
+          </select>
           <label>دور آموزش
             <input id="run-epochs" type="range" min="3" max="40" value="12" />
             <b id="run-epochs-val">۱۲</b>

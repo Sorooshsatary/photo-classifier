@@ -17,7 +17,7 @@ from starlette.middleware.sessions import SessionMiddleware
 
 import competition
 from accounts import USER_RE, load_users
-from model_engine import SUPPORTED_EXTS, ImageClassifier, list_images
+from model_engine import MODEL_ARCHS, SUPPORTED_EXTS, ImageClassifier, list_images
 from competition import ALL_PHOTO, GROUP_DATASET, TEST_DIR, parse_numbers, parse_photo_number
 
 ROOT = Path(__file__).resolve().parent
@@ -362,7 +362,10 @@ def competition_export():
 
 @app.post("/api/competition/train/{group_id}")
 def competition_train_group(group_id: str, epochs: int = Form(12),
-                            batch_size: int = Form(8)) -> dict:
+                            batch_size: int = Form(8),
+                            arch: str = Form("small_cnn")) -> dict:
+    if arch not in MODEL_ARCHS:
+        raise HTTPException(400, f"مدل نامعتبر: {arch}")
     epochs = max(3, min(40, int(epochs)))
     batch_size = max(2, min(16, int(batch_size)))
     dataset_root = GROUP_DATASET / group_id
@@ -377,8 +380,8 @@ def competition_train_group(group_id: str, epochs: int = Form(12),
         if state["running"]:
             raise HTTPException(409, "آموزش این گروه در حال اجراست.")
         state.update({"running": True, "epoch": 0, "total": epochs,
-                      "message": "شروع آموزش مدل گروه...", "error": None,
-                      "done": False, "metrics": None})
+                      "message": f"شروع آموزش ({MODEL_ARCHS[arch]['label']})...",
+                      "error": None, "done": False, "metrics": None})
     group_classifier = ImageClassifier(MODELS / f"group_{group_id}")
     group_classifier.class_names = classifier.class_names
 
@@ -388,6 +391,7 @@ def competition_train_group(group_id: str, epochs: int = Form(12),
                 dataset_root, epochs=epochs, batch_size=batch_size,
                 progress=lambda e, total, msg: state.update(
                     {"epoch": e, "total": total, "message": msg}),
+                arch=arch,
             )
             state.update({"metrics": metrics, "done": True, "message": "آموزش مدل گروه تمام شد."})
         except Exception as exc:
@@ -434,7 +438,11 @@ def competition_test_folder(group_id: str | None = Form(None),
         raise HTTPException(400, "پوشه test خالی است؛ عکس تست داخل آن بگذار.")
     if group_id:
         model = ImageClassifier(MODELS / f"group_{group_id}")
-        model_label = f"مدل گروه {group_id}"
+        arch_info = MODEL_ARCHS.get(model.arch)
+        if model.arch != "small_cnn" and arch_info:
+            model_label = f"مدل گروه {group_id} ({arch_info['label']})"
+        else:
+            model_label = f"مدل گروه {group_id}"
         if not model.is_ready():
             raise HTTPException(400, f"مدل گروه {group_id} هنوز آموزش ندیده است.")
     else:

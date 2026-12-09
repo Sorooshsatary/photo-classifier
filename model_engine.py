@@ -8,12 +8,18 @@ from PIL import Image
 import torch
 from torch import nn
 from torch.utils.data import DataLoader, WeightedRandomSampler
-from torchvision import datasets, transforms
+from torchvision import datasets, models, transforms
 
 IMAGE_SIZE = 128
 MODEL_NAME = "image_classifier.pt"
 LABELS_NAME = "labels.json"
 SUPPORTED_EXTS = {".jpg", ".jpeg", ".png", ".webp", ".bmp", ".gif"}
+
+MODEL_ARCHS = {
+    "small_cnn": {"label": "SmallCNN", "image_size": 128},
+    "mobilenet_v3": {"label": "MobileNetV3", "image_size": 224},
+    "resnet18": {"label": "ResNet18", "image_size": 224},
+}
 
 
 def device() -> torch.device:
@@ -61,11 +67,32 @@ class SmallCNN(nn.Module):
         return self.classifier(self.features(x))
 
 
-def train_transforms() -> transforms.Compose:
+def _build_model(arch: str, num_classes: int = 3, pretrained: bool = False) -> nn.Module:
+    if arch == "small_cnn":
+        return SmallCNN(num_classes=num_classes)
+    if arch == "mobilenet_v3":
+        weights = models.MobileNet_V3_Small_Weights.DEFAULT if pretrained else None
+        net = models.mobilenet_v3_small(weights=weights)
+        for p in net.parameters():
+            p.requires_grad = False
+        in_features = net.classifier[-1].in_features
+        net.classifier[-1] = nn.Linear(in_features, num_classes)
+        return net
+    if arch == "resnet18":
+        weights = models.ResNet18_Weights.DEFAULT if pretrained else None
+        net = models.resnet18(weights=weights)
+        for p in net.parameters():
+            p.requires_grad = False
+        net.fc = nn.Linear(net.fc.in_features, num_classes)
+        return net
+    raise ValueError(f"معماری مدل پشتیبانی نمی‌شود: {arch}")
+
+
+def train_transforms(image_size: int = IMAGE_SIZE) -> transforms.Compose:
     return transforms.Compose(
         [
-            transforms.Resize((IMAGE_SIZE + 24, IMAGE_SIZE + 24)),
-            transforms.RandomCrop(IMAGE_SIZE),
+            transforms.Resize((image_size + 24, image_size + 24)),
+            transforms.RandomCrop(image_size),
             transforms.RandomHorizontalFlip(),
             transforms.ColorJitter(0.2, 0.2, 0.2, 0.05),
             transforms.RandomRotation(12),
@@ -75,10 +102,10 @@ def train_transforms() -> transforms.Compose:
     )
 
 
-def eval_transforms() -> transforms.Compose:
+def eval_transforms(image_size: int = IMAGE_SIZE) -> transforms.Compose:
     return transforms.Compose(
         [
-            transforms.Resize((IMAGE_SIZE, IMAGE_SIZE)),
+            transforms.Resize((image_size, image_size)),
             transforms.ToTensor(),
             transforms.Normalize([0.485, 0.456, 0.406], [0.229, 0.224, 0.225]),
         ]
@@ -92,7 +119,8 @@ class ImageClassifier:
         self.model_path = work_dir / MODEL_NAME
         self.labels_path = work_dir / LABELS_NAME
         self.class_names: list[str] = ["دسته ۱", "دسته ۲", "دسته ۳"]
-        self.model: SmallCNN | None = None
+        self.arch: str = "small_cnn"
+        self.model: nn.Module | None = None
         self._load_labels()
         self.load()
 
@@ -124,7 +152,11 @@ class ImageClassifier:
             if names and len(names) == 3:
                 self.class_names = list(names)
                 self.save_labels()
-            self.model = SmallCNN(num_classes=3)
+            arch = payload.get("arch", "small_cnn")
+            if arch not in MODEL_ARCHS:
+                arch = "small_cnn"
+            self.arch = arch
+            self.model = _build_model(arch, num_classes=3, pretrained=False)
             self.model.load_state_dict(payload["state_dict"])
             self.model.to(device())
             self.model.eval()
@@ -137,7 +169,11 @@ class ImageClassifier:
         if self.model is None:
             return
         torch.save(
-            {"state_dict": self.model.state_dict(), "class_names": self.class_names},
+            {
+                "state_dict": self.model.state_dict(),
+                "class_names": self.class_names,
+                "arch": self.arch,
+            },
             self.model_path,
         )
 
@@ -151,11 +187,15 @@ class ImageClassifier:
         batch_size: int,
         progress: Callable[[int, int, str], None] | None = None,
         should_stop: Callable[[], bool] | None = None,
+        arch: str = "small_cnn",
     ) -> dict[str, float]:
+        if arch not in MODEL_ARCHS:
+            raise ValueError(f"معماری مدل پشتیبانی نمی‌شود: {arch}")
         if not dataset_root.exists():
             raise ValueError("پوشه داده پیدا نشد.")
 
-        transform = train_transforms()
+        image_size = MODEL_ARCHS[arch]["image_size"]
+        transform = train_transforms(image_size)
         dataset = datasets.ImageFolder(str(dataset_root), transform=transform)
         if len(dataset.classes) != 3:
             raise ValueError("باید دقیقاً ۳ دسته عکس داشته باشی.")
@@ -177,16 +217,25 @@ class ImageClassifier:
             num_workers=0,
         )
 
-        model = SmallCNN(num_classes=3).to(device())
+        model = _build_model(arch, num_classes=3, pretrained=(arch != "small_cnn")).to(device())
         criterion = nn.CrossEntropyLoss()
-        optimizer = torch.optim.AdamW(model.parameters(), lr=1e-3, weight_decay=1e-4)
+        trainable_params = [p for p in model.parameters() if p.requires_grad]
+        optimizer = torch.optim.AdamW(trainable_params, lr=1e-3, weight_decay=1e-4)
 
         last_acc = 0.0
         last_loss = 0.0
         for epoch in range(1, epochs + 1):
             if should_stop and should_stop():
                 raise RuntimeError("آموزش متوقف شد.")
-            model.train()
+            if arch == "small_cnn":
+                model.train()
+            else:
+                # نگه داشتن لایه‌های فریز‌شده در حالت eval برای ثبات BatchNorm روی دیتای کم
+                model.eval()
+                if arch == "mobilenet_v3":
+                    model.classifier.train()
+                elif arch == "resnet18":
+                    model.fc.train()
             running_loss = 0.0
             correct = 0
             seen = 0
@@ -214,6 +263,7 @@ class ImageClassifier:
                 )
 
         model.eval()
+        self.arch = arch
         self.model = model
         self.save()
         self.save_labels()
@@ -222,7 +272,7 @@ class ImageClassifier:
     def predict_paths(self, paths: list[Path]) -> list[dict]:
         if self.model is None:
             raise ValueError("اول مدل را آموزش بده.")
-        tfm = eval_transforms()
+        tfm = eval_transforms(MODEL_ARCHS.get(self.arch, {}).get("image_size", IMAGE_SIZE))
         self.model.eval()
         results: list[dict] = []
         with torch.no_grad():
@@ -237,7 +287,7 @@ class ImageClassifier:
     def predict_images(self, items: list[tuple[str, Image.Image]]) -> list[dict]:
         if self.model is None:
             raise ValueError("اول مدل را آموزش بده.")
-        tfm = eval_transforms()
+        tfm = eval_transforms(MODEL_ARCHS.get(self.arch, {}).get("image_size", IMAGE_SIZE))
         self.model.eval()
         results: list[dict] = []
         with torch.no_grad():
