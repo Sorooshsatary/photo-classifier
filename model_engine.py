@@ -232,10 +232,12 @@ class ImageClassifier:
             balanced_indices.extend(cls_indices * repeats + cls_indices[:rem])
         balanced_dataset = Subset(dataset, balanced_indices)
         loader_gen = torch.Generator().manual_seed(seed)
+        eff_batch = max(1, min(batch_size, len(balanced_dataset)))
         loader = DataLoader(
             balanced_dataset,
-            batch_size=max(1, min(batch_size, len(balanced_dataset))),
+            batch_size=eff_batch,
             shuffle=True,
+            drop_last=len(balanced_dataset) > eff_batch,
             generator=loader_gen,
             num_workers=0,
         )
