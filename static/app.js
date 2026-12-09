@@ -106,6 +106,7 @@ function renderLeaderboard() {
       <span class="rank-circle${g.rank <= 3 ? " top" : ""}">${toFa(g.rank)}</span>
       <div class="leader-main"><b>${escapeHtml(g.id)}</b><span>نقد: ${toFa(Math.round(g.cash))} · عکس: ${toFa(g.holdings_count)} · ارزش عکس‌ها: ${toFa(Math.round(g.holdings_value))}${g.best_accuracy == null ? "" : " · دقت: " + toFa(Math.round(g.best_accuracy * 100)) + "٪"}</span></div>
       <div class="leader-worth"><span>ارزش خالص</span><b>${toFa(Math.round(g.net_worth))}</b></div>
+      <button class="mini danger leader-del" type="button" data-del-group="${escapeHtml(g.id)}">حذف</button>
     </div>`).join("") || `<div class="leader-row">تیمی پیدا نشد.</div>`;
 }
 
@@ -235,17 +236,29 @@ $("#buy-numbers").addEventListener("input", (e) => {
   const c = numbersClass(e.target.value);
   if (c !== null) $("#buy-class").value = String(c);
 });
-$("#detail-btn").addEventListener("click", showGroupDetail);
-$("#delete-group-btn").addEventListener("click", async () => {
-  const id = $("#detail-group").value;
-  if (!id) return;
-  if (!confirm(`تیم «${id}» حذف شود؟ این کار برگشت‌ناپذیر است. تیمی که عکس دارد اول باید عکس‌هایش را به بانک پس بدهد.`)) return;
+async function deleteGroup(id) {
+  if (!id) return false;
+  if (!confirm(`تیم «${id}» حذف شود؟ این کار برگشت‌ناپذیر است. تیمی که عکس دارد اول باید عکس‌هایش را به بانک پس بدهد.`)) return false;
   try {
     await api(`/api/competition/groups/${encodeURIComponent(id)}`, { method: "DELETE" });
-    $("#detail-summary").textContent = `تیم ${id} حذف شد.`;
-    $("#detail-table").innerHTML = "";
+    if ($("#detail-group").value === id) {
+      $("#detail-summary").textContent = `تیم ${id} حذف شد.`;
+      $("#detail-table").innerHTML = "";
+    }
     await loadCompetition();
-  } catch (ex) { alert(ex.message); }
+    return true;
+  } catch (ex) {
+    alert(ex.message);
+    return false;
+  }
+}
+
+$("#detail-btn").addEventListener("click", showGroupDetail);
+$("#delete-group-btn").addEventListener("click", () => deleteGroup($("#detail-group").value));
+$("#leader-table").addEventListener("click", (e) => {
+  const btn = e.target.closest("[data-del-group]");
+  if (!btn) return;
+  deleteGroup(btn.dataset.delGroup);
 });
 $("#photo-search").addEventListener("input", (e) => { state.photoSearch = e.target.value; renderPhotos(); });
 $("#leader-search").addEventListener("input", (e) => { state.leaderSearch = e.target.value; renderLeaderboard(); });

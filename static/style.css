@@ -328,6 +328,7 @@ h1 { margin: 0; font-size: 24px; font-weight: 900; line-height: 1.4; }
 .leader-worth { text-align: left; flex-shrink: 0; }
 .leader-worth span { display: block; font-size: 12px; color: var(--dim); }
 .leader-worth b { font-size: 20px; font-weight: 800; color: var(--amber); font-variant-numeric: tabular-nums; }
+.leader-del { flex-shrink: 0; }
 
 /* مجموعه تست */
 .testset-cap { padding: 8px 10px; font-size: 13px; color: var(--dim); }
