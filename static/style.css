@@ -415,7 +415,7 @@ h1 { margin: 0; font-size: 24px; font-weight: 900; line-height: 1.4; }
   color: var(--text); border-radius: var(--radius); padding: 10px 12px; font: inherit; text-align: right;
 }
 .comp-h { margin: 26px 0 10px; font-size: 18px; font-weight: 900; }
-#detail-group, #test-group, #buy-group, #buy-class, #run-group, #run-arch, #run-epochs, #all-arch, #all-epochs, #all-prefix, #epochs, #batch {
+#detail-group, #test-group, #buy-group, #buy-class, #run-group, #run-arch, #run-epochs, #all-arch, #all-epochs, #all-prefix, #epochs, #batch, #photo-search, #photo-class-filter, #photo-pool-filter, #photo-view-mode, #testset-set, #buy-test-group {
   background: var(--surface); border: 1px solid var(--border); color: var(--text);
   border-radius: var(--radius); padding: 10px 12px; font: inherit;
 }

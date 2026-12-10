@@ -7,7 +7,7 @@
     <link rel="preconnect" href="https://fonts.googleapis.com" />
     <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
     <link href="https://fonts.googleapis.com/css2?family=Vazirmatn:wght@400;500;700;800;900&display=swap" rel="stylesheet" />
-    <link rel="stylesheet" href="/style.css?v=7" />
+    <link rel="stylesheet" href="/style.css?v=8" />
   </head>
   <body>
     <header class="top">
@@ -101,10 +101,25 @@
       </section>
 
       <section id="panel-photos" class="panel">
-        <div class="sheet-toolbar">
-          <input id="photo-search" type="search" placeholder="جستجو: شماره عکس..." />
+        <div class="row" style="justify-content:flex-start;flex-wrap:wrap;margin-bottom:12px">
+          <input id="photo-search" type="search" placeholder="جستجو: شماره عکس..." style="max-width:200px" />
+          <select id="photo-class-filter">
+            <option value="">همه دسته‌های حیوان</option>
+          </select>
+          <select id="photo-pool-filter">
+            <option value="">همه مخزن‌ها (۱۲۰ عکس)</option>
+            <option value="pool1">موجود در دسته ۱</option>
+            <option value="pool2">موجود در دسته ۲</option>
+            <option value="custom_only">فقط خرید سفارشی</option>
+          </select>
+          <select id="photo-view-mode">
+            <option value="grid" selected>نمایش کارتی (با تصویر و شماره)</option>
+            <option value="table">نمایش جدولی</option>
+          </select>
         </div>
-        <div class="sheet-wrap">
+        <p class="summary" id="photos-summary"></p>
+        <div class="album-grid" id="photos-grid"></div>
+        <div class="sheet-wrap" id="photos-table-wrap" hidden>
           <table class="sheet-table" id="photo-table" dir="rtl"></table>
         </div>
       </section>
@@ -297,6 +312,6 @@
 
           </main>
 
-    <script src="/app.js?v=13"></script>
+    <script src="/app.js?v=14"></script>
   </body>
 </html>
