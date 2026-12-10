@@ -31,6 +31,7 @@ ROOT = Path(__file__).resolve().parent
 DATA_DIR = ROOT / "data"
 ALL_PHOTO = ROOT / "all-photo"
 TEST_DIR = ROOT / "test"
+TEST_HARD_DIR = ROOT / "test-hard"
 GROUP_DATASET = ROOT / "dataset_groups"
 GLOBAL_DATASET = ROOT / "dataset"
 DB_PATH = DATA_DIR / "competition.db"
@@ -150,6 +151,8 @@ def init_db() -> None:
                 conn.execute(f"ALTER TABLE test_runs ADD COLUMN {col} INTEGER NOT NULL DEFAULT 0")
         if "epochs" not in existing:
             conn.execute("ALTER TABLE test_runs ADD COLUMN epochs INTEGER")
+        if "test_set" not in existing:
+            conn.execute("ALTER TABLE test_runs ADD COLUMN test_set TEXT NOT NULL DEFAULT 'test'")
         # مهاجرت به خرید چندباره: هر عکس فروخته‌شده قدیمی یک ردیف دارایی می‌شود،
         # بعد ستون‌های مالک/وضعیت روی photos خالی می‌شوند و دیگر منبع حقیقت نیستند.
         migrated = conn.execute(
@@ -774,7 +777,8 @@ def ledger(group_id: str | None = None, limit: int = 200) -> list[dict]:
 
 def record_test_run(group_id: str | None, model: str, results: list[dict],
                     accuracy: float | None, correct: int | None = None,
-                    scored: int | None = None, epochs: int | None = None) -> dict:
+                    scored: int | None = None, epochs: int | None = None,
+                    test_set: str = "test") -> dict:
     init_db()
     if correct is None or scored is None:
         scored_calc = sum(1 for r in results if r.get("truth") is not None)
@@ -789,12 +793,12 @@ def record_test_run(group_id: str | None, model: str, results: list[dict],
     with _lock, _connect() as conn:
         cur = conn.execute(
             "INSERT INTO test_runs(group_id, model, total, avg_confidence, counts, "
-            "accuracy, correct, scored, epochs, created_at) "
-            "VALUES(?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
+            "accuracy, correct, scored, epochs, test_set, created_at) "
+            "VALUES(?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
             (group_id, model, len(results),
              sum(confs) / len(confs) if confs else None,
              json.dumps(counts, ensure_ascii=False),
-             accuracy, correct, scored, epochs, _now()),
+             accuracy, correct, scored, epochs, test_set, _now()),
         )
         run_id = cur.lastrowid
         for r in results:
@@ -807,7 +811,21 @@ def record_test_run(group_id: str | None, model: str, results: list[dict],
             )
     return {"id": run_id, "group_id": group_id, "model": model,
             "total": len(results), "counts": counts, "accuracy": accuracy,
-            "correct": correct, "scored": scored, "epochs": epochs}
+            "correct": correct, "scored": scored, "epochs": epochs,
+            "test_set": test_set}
+
+
+def get_test_run(run_id: int) -> dict | None:
+    init_db()
+    with _connect() as conn:
+        row = conn.execute(
+            "SELECT * FROM test_runs WHERE id=?", (int(run_id),)
+        ).fetchone()
+    if not row:
+        return None
+    d = dict(row)
+    d["counts"] = json.loads(d["counts"] or "{}")
+    return d
 
 
 def list_test_run_items(run_id: int) -> list[dict]:

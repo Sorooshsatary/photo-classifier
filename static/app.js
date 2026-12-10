@@ -105,9 +105,7 @@ async function loadCompetition() {
   const holdings = await api("/api/competition/holdings");
   state.compHoldings = holdings.holdings || [];
   renderBoughtPhotos();
-  const testPhotos = await api("/api/competition/test-photos");
-  state.testPhotos = testPhotos.photos || [];
-  renderTestset();
+  await loadTestset();
   const ledger = await api("/api/competition/ledger?limit=100");
   renderLedger(ledger.items || []);
 }
@@ -151,11 +149,23 @@ function renderBoughtPhotos() {
     </tr>`).join("") || `<tr><td colspan="6">هنوز عکسی خریده نشده.</td></tr>`}</tbody>`;
 }
 
+async function loadTestset() {
+  const set = state.testsetSet || "test";
+  const testPhotos = await api(`/api/competition/test-photos?test_set=${set}`);
+  state.testPhotos = testPhotos.photos || [];
+  renderTestset();
+}
+
+$("#testset-set").addEventListener("change", () => {
+  state.testsetSet = $("#testset-set").value;
+  loadTestset();
+});
+
 function renderTestset() {
   const el = $("#testset-grid");
   if (!el) return;
   el.innerHTML = (state.testPhotos || []).map((t) => `<div class="album-item">
-      <img src="/api/competition/test-photos/image?file=${encodeURIComponent(t.file)}" alt="" />
+      <img src="/api/competition/test-photos/image?file=${encodeURIComponent(t.file)}&test_set=${t.test_set || state.testsetSet || "test"}" alt="" />
       <div class="testset-cap">${t.class_index == null ? "بدون دسته" : "دسته " + toFa(t.class_index + 1)} · ${escapeHtml(t.name)}</div>
     </div>`).join("") || `<p class="summary">عکس تستی نیست.</p>`;
 }
@@ -305,6 +315,7 @@ $("#train-group-btn").addEventListener("click", async () => {
 $("#test-folder-btn").addEventListener("click", async () => {
   const body = new FormData();
   if ($("#test-group").value) body.append("group_id", $("#test-group").value);
+  body.append("test_set", state.testsetSet || "test");
   try {
     const data = await api("/api/competition/test-folder", { method: "POST", body });
     const acc = data.accuracy == null ? "" : ` · دقت ${toFa(Math.round(data.accuracy * 100))}٪ روی ${toFa(data.scored)} عکس دارای برچسب واقعی`;
@@ -344,7 +355,8 @@ function resultCard(item, classes) {
   const photoNum = item.number ?? item.photo_number;
   const ok = item.truth != null && predIndex === item.truth;
   const truth = item.truth == null ? "؟" : escapeHtml((classes || [])[item.truth] || ("دسته " + (item.truth + 1)));
-  const thumb = item.thumb || `/api/competition/test-photos/image?file=${encodeURIComponent(item.file || "")}`;
+  const set = item.test_set || "test";
+  const thumb = item.thumb || `/api/competition/test-photos/image?file=${encodeURIComponent(item.file || "")}&test_set=${set}`;
   return `<article class="result">
       <img src="${thumb}" alt="" />
       <div class="meta"><b>${escapeHtml(item.label)} · ${toFa(Math.round((item.confidence || 0) * 100))}٪</b>
@@ -362,16 +374,17 @@ async function renderRunHistory() {
   const data = await api("/api/competition/test-runs");
   const items = (data.items || []).filter((r) => !id || r.group_id === id);
   $("#run-history").innerHTML = `
-    <thead><tr><th>تاریخ</th><th>مدل</th><th>معماری</th><th>دقت</th><th>درست / دارای برچسب</th><th>دور آموزش</th><th></th></tr></thead>
+    <thead><tr><th>تاریخ</th><th>مدل</th><th>معماری</th><th>مجموعه</th><th>دقت</th><th>درست / دارای برچسب</th><th>دور آموزش</th><th></th></tr></thead>
     <tbody>${items.map((r) => `<tr>
       <td>${fmtLocal(r.created_at)}</td>
       <td>${escapeHtml(r.model || "")}</td>
       <td>${escapeHtml(parseRunArch(r.model))}</td>
+      <td>${r.test_set === "hard" ? "تست سخت" : "معمولی"}</td>
       <td>${r.accuracy == null ? "—" : toFa(Math.round(r.accuracy * 100)) + "٪"}</td>
       <td>${toFa(r.correct || 0)} / ${toFa(r.scored || 0)}</td>
       <td>${r.epochs == null ? "—" : toFa(r.epochs)}</td>
       <td><button class="mini" type="button" data-run-id="${r.id}">عکس‌ها</button></td>
-    </tr>`).join("") || `<tr><td colspan="7">هنوز تستی برای این تیم ثبت نشده.</td></tr>`}</tbody>`;
+    </tr>`).join("") || `<tr><td colspan="8">هنوز تستی برای این تیم ثبت نشده.</td></tr>`}</tbody>`;
 }
 
 // دیدن عکس‌های یک اجرای قبلی از جدول
@@ -425,6 +438,7 @@ $("#run-btn").addEventListener("click", async () => {
     const tBody = new FormData();
     tBody.append("group_id", id);
     tBody.append("epochs", $("#run-epochs").value);
+    tBody.append("test_set", $("#run-testset").value);
     const data = await api("/api/competition/test-folder", { method: "POST", body: tBody });
     setProgress(100, "تمام شد.");
     const acc = data.accuracy == null ? "" : ` · دقت ${toFa(Math.round(data.accuracy * 100))}٪ روی ${toFa(data.scored)} عکس دارای برچسب واقعی (${toFa(data.correct)} درست)`;

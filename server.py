@@ -20,7 +20,7 @@ import competition
 from accounts import USER_RE, load_users
 from architectures import get_registry
 from model_engine import SEED, SUPPORTED_EXTS, ImageClassifier, list_images
-from competition import ALL_PHOTO, GROUP_DATASET, TEST_DIR, parse_numbers, parse_photo_number
+from competition import ALL_PHOTO, GROUP_DATASET, TEST_DIR, TEST_HARD_DIR, parse_numbers, parse_photo_number
 
 ROOT = Path(__file__).resolve().parent
 DATASET = ROOT / "dataset"
@@ -279,6 +279,7 @@ def competition_state() -> dict:
         "photos_total": len(photos),
         "photos_purchases": sum(int(p.get("purchase_count") or 0) for p in photos),
         "test_total": len(list_images(TEST_DIR)),
+        "test_hard_total": len(list_images(TEST_HARD_DIR)),
         "groups_count": len(competition.leaderboard()),
         "classes": classifier.class_names,
         "archs": get_registry().list_metadata(),
@@ -501,6 +502,15 @@ def competition_group_dataset(group_id: str) -> dict:
             "برای آموزش، هر دسته حداقل ۱ عکس خریده‌شده لازم دارد."}
 
 
+def _test_dir(test_set: str) -> Path:
+    name = (test_set or "test").strip().lower()
+    if name == "hard":
+        return TEST_HARD_DIR
+    if name == "test":
+        return TEST_DIR
+    raise HTTPException(400, "مجموعه تست نامعتبر است.")
+
+
 def _evaluate_test_files(
     model: ImageClassifier,
     gid: str | None,
@@ -508,6 +518,8 @@ def _evaluate_test_files(
     files: list[Path],
     epochs: int | None,
     with_thumbs: bool = True,
+    base: Path = TEST_DIR,
+    test_set: str = "test",
 ) -> dict:
     results = model.predict_paths(files)
     correct = 0
@@ -524,7 +536,8 @@ def _evaluate_test_files(
             except ValueError:
                 truth = None
         row["number"] = parse_photo_number(path.name)
-        row["file"] = path.relative_to(TEST_DIR).as_posix()
+        row["file"] = path.relative_to(base).as_posix()
+        row["test_set"] = test_set
         row["truth"] = truth
         if truth is not None and row.get("index", -1) >= 0:
             scored += 1
@@ -537,7 +550,8 @@ def _evaluate_test_files(
                 row["thumb"] = ""
     accuracy = (correct / scored) if scored else None
     run = competition.record_test_run(gid, model_label, results, accuracy,
-                                      correct=correct, scored=scored, epochs=epochs)
+                                      correct=correct, scored=scored, epochs=epochs,
+                                      test_set=test_set)
     counts: dict[str, int] = {name: 0 for name in model.class_names}
     for row in results:
         if row.get("index", -1) >= 0:
@@ -549,10 +563,12 @@ def _evaluate_test_files(
 
 @app.post("/api/competition/test-folder")
 def competition_test_folder(group_id: str | None = Form(None),
-                           epochs: int | None = Form(None)) -> dict:
-    files = list_images(TEST_DIR)
+                           epochs: int | None = Form(None),
+                           test_set: str = Form("test")) -> dict:
+    base = _test_dir(test_set)
+    files = list_images(base)
     if not files:
-        raise HTTPException(400, "پوشه test خالی است؛ عکس تست داخل آن بگذار.")
+        raise HTTPException(400, "پوشه تست خالی است؛ عکس تست داخل آن بگذار.")
     gid: str | None = None
     if group_id:
         gid = _require_valid_group_id(group_id)
@@ -569,7 +585,9 @@ def competition_test_folder(group_id: str | None = Form(None),
         model_label = "مدل سراسری"
         if not model.is_ready():
             raise HTTPException(400, "اول مدل سراسری را آموزش بده.")
-    return _evaluate_test_files(model, gid, model_label, files, epochs, with_thumbs=True)
+    return _evaluate_test_files(model, gid, model_label, files, epochs,
+                                with_thumbs=True, base=base,
+                                test_set=(test_set or "test").strip().lower())
 
 
 @app.post("/api/competition/run-all")
@@ -679,14 +697,20 @@ def competition_test_runs() -> dict:
 
 @app.get("/api/competition/test-runs/{run_id}/items")
 def competition_test_run_items(run_id: int) -> dict:
-    return {"items": competition.list_test_run_items(run_id),
-            "classes": classifier.class_names}
+    run = competition.get_test_run(run_id)
+    items = competition.list_test_run_items(run_id)
+    test_set = (run or {}).get("test_set") or "test"
+    for it in items:
+        it["test_set"] = test_set
+    return {"items": items, "classes": classifier.class_names,
+            "test_set": test_set}
 
 
 @app.get("/api/competition/test-photos")
-def competition_test_photos() -> dict:
+def competition_test_photos(test_set: str = "test") -> dict:
+    base = _test_dir(test_set)
     items = []
-    for path in list_images(TEST_DIR):
+    for path in list_images(base):
         parent = path.parent.name
         cls = None
         if parent.startswith("class_"):
@@ -695,15 +719,17 @@ def competition_test_photos() -> dict:
             except ValueError:
                 cls = None
         items.append({"class_index": cls,
-                      "file": path.relative_to(TEST_DIR).as_posix(),
-                      "name": path.name})
+                      "file": path.relative_to(base).as_posix(),
+                      "name": path.name,
+                      "test_set": (test_set or "test").strip().lower()})
     return {"photos": items}
 
 
 @app.get("/api/competition/test-photos/image")
-def competition_test_photo_image(file: str):
-    path = (TEST_DIR / file).resolve()
-    if not path.is_relative_to(TEST_DIR.resolve()) or not path.is_file():
+def competition_test_photo_image(file: str, test_set: str = "test"):
+    base = _test_dir(test_set)
+    path = (base / file).resolve()
+    if not path.is_relative_to(base.resolve()) or not path.is_file():
         raise HTTPException(404, "عکس پیدا نشد.")
     return FileResponse(path)
 

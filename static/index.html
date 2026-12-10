@@ -85,6 +85,14 @@
       </section>
 
       <section id="panel-testset" class="panel">
+        <div class="row" style="justify-content:flex-start">
+          <label>مجموعه تست
+            <select id="testset-set">
+              <option value="test">تست معمولی (۷۵ عکس)</option>
+              <option value="hard">تست سخت (۱۵ عکس)</option>
+            </select>
+          </label>
+        </div>
         <div class="album-grid" id="testset-grid"></div>
         <h2 class="comp-h">تست از پوشه test</h2>
         <div class="row" style="justify-content:flex-start">
@@ -120,7 +128,7 @@
               <button id="rescan-btn" class="ghost-btn" type="button">اسکن دوباره all-photo</button>
               <a class="ghost-btn" href="/api/competition/export.xlsx" style="text-decoration:none">خروجی اکسل</a>
             </div>
-            <p class="summary">عکس‌ها را با شماره داخل پوشه <b>all-photo</b> بگذار؛ عکس تست را داخل پوشه <b>test</b>. اگر عکس تست داخل زیرپوشه‌ای به اسم دسته باشد، دقت هم حساب می‌شود.</p>
+            <p class="summary">عکس‌ها را با شماره داخل پوشه <b>all-photo</b> بگذار؛ عکس تست را داخل پوشه <b>test</b> و عکس تست سخت را داخل پوشه <b>test-hard</b>. اگر عکس تست داخل زیرپوشه‌ای به اسم دسته باشد، دقت هم حساب می‌شود.</p>
           </div>
 
           <div class="class-card" style="min-height:0">
@@ -156,10 +164,16 @@
 
       <section id="panel-run" class="panel">
         <h2 class="comp-h">اجرای تست یک تیم</h2>
-        <p class="summary">تیم را انتخاب کن؛ مدل فقط با عکس‌هایی که همان تیم خریده آموزش می‌بیند و بعد هر ۷۵ عکس تست روی آن اجرا می‌شود.</p>
+        <p class="summary">تیم را انتخاب کن؛ مدل فقط با عکس‌هایی که همان تیم خریده آموزش می‌بیند و بعد عکس‌های تست مجموعه انتخاب‌شده روی آن اجرا می‌شود.</p>
         <div class="row" style="justify-content:flex-start">
           <select id="run-group"></select>
           <select id="run-arch"></select>
+          <label>مجموعه تست
+            <select id="run-testset">
+              <option value="test">تست معمولی (۷۵ عکس)</option>
+              <option value="hard">تست سخت (۱۵ عکس)</option>
+            </select>
+          </label>
           <label>دور آموزش
             <input id="run-epochs" type="range" min="3" max="40" value="12" />
             <b id="run-epochs-val">۱۲</b>
@@ -216,6 +230,6 @@
 
           </main>
 
-    <script src="/app.js?v=8"></script>
+    <script src="/app.js?v=9"></script>
   </body>
 </html>
