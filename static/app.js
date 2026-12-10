@@ -353,12 +353,18 @@ async function doRandomPoolBuy() {
   try {
     const data = await api("/api/competition/buy-random", { method: "POST", body });
     const classes = state.comp?.classes || ["روباه", "راکون", "پاندای قرمز"];
+    const drawn = data.drawn || [];
+    const itemsText = drawn.map((item) =>
+      item.is_fake
+        ? `کفتار/فیک (جایگاه ${toFa(item.slot)})`
+        : `#${toFa(item.photo_number)} (${classes[item.class_index] || "نامشخص"})`
+    ).join("، ");
     $("#buy-msg").textContent =
-      `${data.pool_label} · ${toFa(data.real_count)} عکس واقعی وارد آموزش شد، ` +
-      `${toFa(data.fake_count)} کفتار (فیک) کنار گذاشته شد · ` +
+      `${data.pool_label} · عکس‌های آمده: ${itemsText} · ` +
+      `(${toFa(data.real_count)} واقعی وارد آموزش، ${toFa(data.fake_count)} کفتار کنار گذاشته شد) · ` +
       `مجموع ${toFa(Math.round(data.total))} · موجودی بعد ${toFa(Math.round(data.cash_after))}`;
     if ($("#buy-draw-results")) {
-      $("#buy-draw-results").innerHTML = (data.drawn || []).map((item) => {
+      $("#buy-draw-results").innerHTML = drawn.map((item) => {
         const cap = item.is_fake
           ? `جایگاه ${toFa(item.slot)} · کفتار (فیک — بدون آموزش ❌)`
           : `جایگاه ${toFa(item.slot)} · عکس #${toFa(item.photo_number)} (${escapeHtml(classes[item.class_index] || "")}) ✅`;
@@ -390,9 +396,23 @@ async function doBuyOrSell(kind) {
   }
   try {
     const data = await api(kind === "buy" ? "/api/competition/buy" : "/api/competition/sell", { method: "POST", body });
-    $("#buy-msg").textContent = kind === "buy"
-      ? `${toFa(data.bought.length)} عکس سفارشی خریده شد · مجموع ${toFa(Math.round(data.total))} · موجودی بعد ${toFa(Math.round(data.cash_after))}`
-      : `${toFa(data.sold.length)} عکس فروخته شد · مجموع ${toFa(Math.round(data.total))} · موجودی بعد ${toFa(Math.round(data.cash_after))}`;
+    const classes = state.comp?.classes || ["روباه", "راکون", "پاندای قرمز"];
+    if (kind === "buy") {
+      const bought = data.bought || [];
+      const itemsText = bought.map((p) => `#${toFa(p.number)} (${classes[p.class_index] || "نامشخص"})`).join("، ");
+      $("#buy-msg").textContent =
+        `${toFa(bought.length)} عکس سفارشی خریده شد: ${itemsText} · مجموع ${toFa(Math.round(data.total))} · موجودی بعد ${toFa(Math.round(data.cash_after))}`;
+      if ($("#buy-draw-results")) {
+        $("#buy-draw-results").innerHTML = bought.map((p) => `<div class="album-item">
+          <img src="/api/competition/photos/${p.number}/image" alt="" />
+          <div class="testset-cap">عکس #${toFa(p.number)} (${escapeHtml(classes[p.class_index] || "")}) ✅</div>
+        </div>`).join("");
+      }
+    } else {
+      const soldText = (data.sold || []).map((s) => `#${toFa(s.number)}`).join("، ");
+      $("#buy-msg").textContent =
+        `${toFa(data.sold.length)} عکس فروخته شد (${soldText}) · مجموع ${toFa(Math.round(data.total))} · موجودی بعد ${toFa(Math.round(data.cash_after))}`;
+    }
     await loadCompetition();
     await showGroupDetail();
   } catch (ex) {
