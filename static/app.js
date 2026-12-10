@@ -151,7 +151,7 @@ function renderPhotos() {
 
   if ($("#photos-summary")) {
     $("#photos-summary").textContent =
-      `نمایش ${toFa(items.length)} از ${toFa(state.compPhotos.length)} عکس (برای خرید سفارشی از شمارهٔ روی کارت استفاده کنید)`;
+      `نمایش ${toFa(items.length)} از ${toFa(state.compPhotos.length)} عکس واقعی (برای خرید سفارشی از شمارهٔ روی کارت استفاده کنید)`;
   }
 
   const grid = $("#photos-grid");
