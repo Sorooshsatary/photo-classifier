@@ -42,6 +42,7 @@ GROUP_ID_RE = re.compile(r"^[A-Za-z0-9][A-Za-z0-9_-]{0,63}$")
 DEFAULT_SETTINGS = {
     "starting_capital": "1000",
     "default_photo_price": "100",
+    "test_photo_price": "100",
     "sellback_rate": "0.8",
 }
 
@@ -140,6 +141,13 @@ def init_db() -> None:
                 bought_price REAL NOT NULL,
                 class_index INTEGER NOT NULL,
                 bought_at TEXT NOT NULL);
+            CREATE TABLE IF NOT EXISTS bought_test_photos (
+                id INTEGER PRIMARY KEY AUTOINCREMENT,
+                group_id TEXT NOT NULL,
+                file TEXT NOT NULL,
+                bought_price REAL NOT NULL,
+                bought_at TEXT NOT NULL,
+                UNIQUE(group_id, file));
             CREATE TABLE IF NOT EXISTS deleted_groups (
                 id TEXT PRIMARY KEY, deleted_at TEXT NOT NULL);
             """
@@ -188,19 +196,20 @@ def get_settings() -> dict:
     return {
         "starting_capital": float(out["starting_capital"]),
         "default_photo_price": float(out["default_photo_price"]),
+        "test_photo_price": float(out["test_photo_price"]),
         "sellback_rate": float(out["sellback_rate"]),
     }
 
 
 def set_settings(**kwargs) -> dict:
     init_db()
-    allowed = {"starting_capital", "default_photo_price", "sellback_rate"}
+    allowed = {"starting_capital", "default_photo_price", "test_photo_price", "sellback_rate"}
     parsed: dict[str, str] = {}
     for key, value in kwargs.items():
         if key not in allowed or value is None:
             continue
         num = float(value)
-        if key in ("starting_capital", "default_photo_price") and num < 0:
+        if key in ("starting_capital", "default_photo_price", "test_photo_price") and num < 0:
             raise ValueError("مقدار نمی‌تواند منفی باشد.")
         if key == "sellback_rate" and not (0.0 <= num <= 1.0):
             raise ValueError("نرخ فروش برگشتی باید بین ۰ تا ۱ باشد.")
@@ -345,6 +354,7 @@ def delete_group(group_id: str) -> dict:
             raise ValueError(
                 f"این تیم هنوز {owned} عکس دارد؛ اول عکس‌هایش را به بانک پس بده.")
         conn.execute("DELETE FROM holdings WHERE group_id=?", (gid,))
+        conn.execute("DELETE FROM bought_test_photos WHERE group_id=?", (gid,))
         conn.execute(
             "DELETE FROM test_run_items WHERE run_id IN "
             "(SELECT id FROM test_runs WHERE group_id=?)", (gid,))
@@ -364,6 +374,101 @@ def _group_row(conn, group_id: str):
     if row is None:
         raise ValueError(f"گروه پیدا نشد: {group_id}")
     return row
+
+
+def list_test_catalog() -> list[dict]:
+    """فهرست شماره‌دار عکس‌های پوشه test/ (۱ تا N)."""
+    items: list[dict] = []
+    for idx, path in enumerate(list_images(TEST_DIR), start=1):
+        parent = path.parent.name
+        cls = None
+        if parent.startswith("class_"):
+            try:
+                cls = int(parent.split("_", 1)[1])
+            except ValueError:
+                cls = None
+        items.append({
+            "number": idx,
+            "class_index": cls,
+            "file": path.relative_to(TEST_DIR).as_posix(),
+            "name": path.name,
+        })
+    return items
+
+
+def buy_test_photos(group_id: str, numbers_text: str,
+                    price_override: float | None = None) -> dict:
+    """خرید عکس تست فقط برای مشاهده (وارد دیتاست آموزش نمی‌شود)."""
+    numbers = parse_numbers(numbers_text)
+    if not numbers:
+        raise ValueError("هیچ شماره عکس تستی ندادی.")
+    catalog = {item["number"]: item for item in list_test_catalog()}
+    if not catalog:
+        raise ValueError("پوشه test خالی است.")
+    settings = get_settings()
+    unit_price = float(price_override) if price_override is not None else settings["test_photo_price"]
+    if unit_price < 0:
+        raise ValueError("قیمت نمی‌تواند منفی باشد.")
+    init_db()
+    gid = validate_group_id(group_id)
+    with _lock, _connect() as conn:
+        group = _group_row(conn, gid)
+        cash = float(group["cash"])
+        plan = []
+        for number in numbers:
+            item = catalog.get(number)
+            if item is None:
+                raise ValueError(f"عکس تست شماره {number} پیدا نشد.")
+            exists = conn.execute(
+                "SELECT 1 FROM bought_test_photos WHERE group_id=? AND file=?",
+                (gid, item["file"]),
+            ).fetchone()
+            if exists is not None:
+                raise ValueError(f"عکس تست شماره {number} قبلاً برای این گروه خریداری شده است.")
+            plan.append(item)
+        total = unit_price * len(plan)
+        if cash < total:
+            raise ValueError(f"موجودی گروه {cash:.0f} است ولی مجموع خرید {total:.0f} است.")
+        bought = []
+        for item in plan:
+            cash -= unit_price
+            conn.execute(
+                "INSERT INTO bought_test_photos(group_id, file, bought_price, bought_at) "
+                "VALUES(?, ?, ?, ?)",
+                (gid, item["file"], unit_price, _now()),
+            )
+            conn.execute("UPDATE groups SET cash=? WHERE id=?", (cash, gid))
+            conn.execute(
+                "INSERT INTO transactions(group_id, photo_number, type, price, "
+                "balance_after, note, created_at) VALUES(?, ?, 'buy_test', ?, ?, ?, ?)",
+                (gid, item["number"], unit_price, cash, item["file"], _now()),
+            )
+            bought.append({**item, "price_paid": unit_price})
+        return {"group": gid, "bought": bought, "total": total, "cash_after": cash}
+
+
+def list_bought_test_photos(group_id: str) -> list[dict]:
+    init_db()
+    gid = validate_group_id(group_id)
+    catalog_by_file = {item["file"]: item for item in list_test_catalog()}
+    with _connect() as conn:
+        _group_row(conn, gid)
+        rows = conn.execute(
+            "SELECT * FROM bought_test_photos WHERE group_id=? ORDER BY id",
+            (gid,),
+        ).fetchall()
+    out = []
+    for r in rows:
+        meta = catalog_by_file.get(r["file"], {})
+        out.append({
+            "number": meta.get("number"),
+            "file": r["file"],
+            "name": meta.get("name") or Path(r["file"]).name,
+            "class_index": meta.get("class_index"),
+            "bought_price": float(r["bought_price"]),
+            "bought_at": r["bought_at"],
+        })
+    return out
 
 
 def class_for_number(number: int) -> int | None:

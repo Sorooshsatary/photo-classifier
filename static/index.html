@@ -95,6 +95,28 @@
           </label>
         </div>
         <div class="album-grid" id="testset-grid"></div>
+
+        <div class="class-card" style="min-height:0;max-width:680px;margin-top:20px">
+          <h2>خرید عکس تست (فقط مشاهده)</h2>
+          <p class="summary">تیم با خرید عکس تست می‌تواند فقط تصویر را ببیند؛ این عکس وارد دیتاست آموزش نمی‌شود.</p>
+          <label class="comp-label">گروه
+            <select id="buy-test-group"></select>
+          </label>
+          <label class="comp-label">شماره عکس‌های تست (مثلاً 1, 5-8)
+            <input id="buy-test-numbers" type="text" placeholder="1, 5-8" dir="ltr" style="text-align:left" />
+          </label>
+          <label class="comp-label">قیمت هر عکس تست (خالی = قیمت پیش‌فرض)
+            <input id="buy-test-price" type="number" min="0" step="1" placeholder="" />
+          </label>
+          <p class="error" id="buy-test-error" hidden></p>
+          <p class="summary" id="buy-test-msg"></p>
+          <div class="row">
+            <button id="buy-test-btn" class="primary" type="button">خرید عکس تست</button>
+          </div>
+        </div>
+        <h2 class="comp-h">عکس‌های تست خریده‌شده این گروه</h2>
+        <div class="album-grid" id="bought-test-grid"></div>
+
         <h2 class="comp-h">تست از پوشه test</h2>
         <div class="row" style="justify-content:flex-start">
           <select id="test-group"><option value="">مدل سراسری</option></select>
@@ -120,6 +142,9 @@
             </label>
             <label class="comp-label">قیمت پیش‌فرض هر عکس
               <input id="set-price" type="number" min="0" step="1" />
+            </label>
+            <label class="comp-label">قیمت پیش‌فرض عکس تست
+              <input id="set-test-price" type="number" min="0" step="1" />
             </label>
             <label class="comp-label">نرخ فروش برگشتی (۰ تا ۱)
               <input id="set-sellback" type="number" min="0" max="1" step="0.05" />
@@ -181,6 +206,7 @@
             <b id="run-epochs-val">۱۲</b>
           </label>
           <button id="run-btn" class="primary" type="button">آموزش مدل تیم و اجرای تست</button>
+          <button id="run-cancel-btn" class="ghost-btn danger" type="button" disabled>لغو اجرا</button>
         </div>
         <p class="summary" id="run-dataset">هنوز تیمی انتخاب نشده.</p>
         <div class="progress-wrap">
@@ -216,6 +242,7 @@
           </label>
           <input id="all-prefix" type="text" placeholder="فیلتر پیشوند (مثلاً test_ یا خالی = همه)" dir="ltr" style="text-align:left;min-width:210px" />
           <button id="run-all-btn" class="primary" type="button">اجرای تست همه تیم‌ها</button>
+          <button id="run-all-cancel-btn" class="ghost-btn danger" type="button" disabled>لغو اجرا</button>
         </div>
         <div class="progress-wrap">
           <div class="bar"><i id="all-progress" style="width:0%"></i></div>

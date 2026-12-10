@@ -60,6 +60,8 @@ group_train_states: dict[str, dict] = {}
 run_all_state: dict = {
     "running": False,
     "done": False,
+    "cancel": False,
+    "cancelled": False,
     "error": None,
     "arch": "resnet18_weak",
     "epochs": 12,
@@ -369,10 +371,12 @@ def competition_delete_group(group_id: str) -> dict:
 @app.post("/api/competition/settings")
 def competition_settings(starting_capital: float | None = Form(None),
                          default_photo_price: float | None = Form(None),
+                         test_photo_price: float | None = Form(None),
                          sellback_rate: float | None = Form(None)) -> dict:
     try:
         return competition.set_settings(starting_capital=starting_capital,
                                         default_photo_price=default_photo_price,
+                                        test_photo_price=test_photo_price,
                                         sellback_rate=sellback_rate)
     except ValueError as exc:
         raise HTTPException(400, str(exc))
@@ -439,14 +443,15 @@ def competition_train_group(group_id: str, epochs: int = Form(12),
     state = group_train_states.setdefault(gid, {
         "running": False, "epoch": 0, "total": 0,
         "message": "هنوز آموزشی شروع نشده.", "error": None, "done": False,
-        "metrics": None,
+        "cancel": False, "cancelled": False, "metrics": None,
     })
     with train_lock:
         if state["running"]:
             raise HTTPException(409, "آموزش این گروه در حال اجراست.")
         state.update({"running": True, "epoch": 0, "total": epochs,
                       "message": f"شروع آموزش ({arch_spec.label})...",
-                      "error": None, "done": False, "metrics": None})
+                      "error": None, "done": False, "cancel": False,
+                      "cancelled": False, "metrics": None})
     group_classifier = ImageClassifier(model_dir)
     group_classifier.class_names = classifier.class_names
 
@@ -455,23 +460,42 @@ def competition_train_group(group_id: str, epochs: int = Form(12),
             if train_exec_lock.locked():
                 state["message"] = "در صف انتظار آموزش..."
             with train_exec_lock:
+                if state.get("cancel"):
+                    raise RuntimeError("آموزش توسط کاربر لغو شد.")
                 state["message"] = f"شروع آموزش ({arch_spec.label})..."
                 metrics = group_classifier.train(
                     dataset_root, epochs=epochs, batch_size=batch_size,
                     progress=lambda e, total, msg: state.update(
                         {"epoch": e, "total": total, "message": msg}),
+                    should_stop=lambda: bool(state.get("cancel")),
                     arch=arch,
                     seed=seed,
                 )
             state.update({"metrics": metrics, "done": True, "message": "آموزش مدل گروه تمام شد."})
         except Exception as exc:
-            state["error"] = str(exc)
-            state["message"] = str(exc)
+            if state.get("cancel"):
+                state["cancelled"] = True
+                state["error"] = None
+                state["message"] = "آموزش توسط کاربر لغو شد."
+            else:
+                state["error"] = str(exc)
+                state["message"] = str(exc)
         finally:
             state["running"] = False
 
     threading.Thread(target=work, daemon=True).start()
     return {"group": gid, "train": state}
+
+
+@app.post("/api/competition/train/{group_id}/cancel")
+def competition_train_cancel(group_id: str) -> dict:
+    gid = _require_valid_group_id(group_id)
+    state = group_train_states.get(gid)
+    if not state or not state.get("running"):
+        return {"group": gid, "running": False, "message": "آموزشی در حال اجرا نیست."}
+    state["cancel"] = True
+    state["message"] = "در حال لغو آموزش..."
+    return {"group": gid, **state}
 
 
 @app.get("/api/competition/train/{group_id}/status")
@@ -644,6 +668,8 @@ def competition_run_all(
         run_all_state.update({
             "running": True,
             "done": False,
+            "cancel": False,
+            "cancelled": False,
             "error": None,
             "arch": arch,
             "epochs": epochs,
@@ -660,19 +686,26 @@ def competition_run_all(
         try:
             arch_label = arch_spec.label
             for idx, (gid, counts) in enumerate(ready_items, start=1):
+                if run_all_state.get("cancel"):
+                    break
                 run_all_state["current_group"] = gid
                 run_all_state["message"] = f"در حال آموزش و تست تیم {idx} از {len(ready_items)}: {gid}"
                 dataset_root = _group_dataset_dir(gid)
                 group_classifier = ImageClassifier(_group_model_dir(gid))
                 group_classifier.class_names = classifier.class_names
                 with train_exec_lock:
+                    if run_all_state.get("cancel"):
+                        break
                     metrics = group_classifier.train(
                         dataset_root,
                         epochs=epochs,
                         batch_size=batch_size,
+                        should_stop=lambda: bool(run_all_state.get("cancel")),
                         arch=arch,
                         seed=seed,
                     )
+                if run_all_state.get("cancel"):
+                    break
                 model_label = f"مدل گروه {gid} ({arch_label})"
                 ev = _evaluate_test_files(group_classifier, gid, model_label, files, epochs,
                                           with_thumbs=False, run_test_set=run_test_set)
@@ -692,15 +725,34 @@ def competition_run_all(
                 })
                 run_all_state["completed"] = idx
             run_all_state["current_group"] = None
-            run_all_state["done"] = True
-            run_all_state["message"] = f"تست همهٔ {len(ready_items)} تیم تمام شد."
+            if run_all_state.get("cancel"):
+                run_all_state["cancelled"] = True
+                run_all_state["message"] = f"اجرا توسط کاربر لغو شد ({run_all_state['completed']} از {len(ready_items)} تیم انجام شد)."
+            else:
+                run_all_state["done"] = True
+                run_all_state["message"] = f"تست همهٔ {len(ready_items)} تیم تمام شد."
         except Exception as exc:
-            run_all_state["error"] = str(exc)
-            run_all_state["message"] = str(exc)
+            if run_all_state.get("cancel"):
+                run_all_state["current_group"] = None
+                run_all_state["cancelled"] = True
+                run_all_state["error"] = None
+                run_all_state["message"] = f"اجرا توسط کاربر لغو شد ({run_all_state['completed']} از {len(ready_items)} تیم انجام شد)."
+            else:
+                run_all_state["error"] = str(exc)
+                run_all_state["message"] = str(exc)
         finally:
             run_all_state["running"] = False
 
     threading.Thread(target=work, daemon=True).start()
+    return run_all_state
+
+
+@app.post("/api/competition/run-all/cancel")
+def competition_run_all_cancel() -> dict:
+    if not run_all_state.get("running"):
+        return {**run_all_state, "message": "اجرایی در حال انجام نیست."}
+    run_all_state["cancel"] = True
+    run_all_state["message"] = "در حال لغو اجرای همه تیم‌ها..."
     return run_all_state
 
 
@@ -730,7 +782,7 @@ def competition_test_run_items(run_id: int) -> dict:
 def competition_test_photos(test_set: str = "test") -> dict:
     base = _test_dir(test_set)
     items = []
-    for path in list_images(base):
+    for idx, path in enumerate(list_images(base), start=1):
         parent = path.parent.name
         cls = None
         if parent.startswith("class_"):
@@ -738,11 +790,33 @@ def competition_test_photos(test_set: str = "test") -> dict:
                 cls = int(parent.split("_", 1)[1])
             except ValueError:
                 cls = None
-        items.append({"class_index": cls,
+        items.append({"number": idx,
+                      "class_index": cls,
                       "file": path.relative_to(base).as_posix(),
                       "name": path.name,
                       "test_set": (test_set or "test").strip().lower()})
     return {"photos": items}
+
+
+@app.post("/api/competition/test-photos/buy")
+def competition_buy_test_photos(
+    group_id: str = Form(...),
+    numbers: str = Form(...),
+    price: float | None = Form(None),
+) -> dict:
+    try:
+        return competition.buy_test_photos(group_id, numbers, price)
+    except ValueError as exc:
+        raise HTTPException(400, str(exc))
+
+
+@app.get("/api/competition/groups/{group_id}/test-photos")
+def competition_group_test_photos(group_id: str) -> dict:
+    gid = _require_valid_group_id(group_id)
+    try:
+        return {"group": gid, "photos": competition.list_bought_test_photos(gid)}
+    except ValueError as exc:
+        raise HTTPException(404, str(exc))
 
 
 @app.get("/api/competition/test-photos/image")

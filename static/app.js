@@ -80,6 +80,7 @@ async function loadCompetition() {
   renderArchSelects(data.archs);
   $("#set-capital").value = data.settings.starting_capital;
   $("#set-price").value = data.settings.default_photo_price;
+  if ($("#set-test-price")) $("#set-test-price").value = data.settings.test_photo_price ?? 100;
   $("#set-sellback").value = data.settings.sellback_rate;
   const groups = await api("/api/competition/groups");
   state.compGroups = groups.groups || [];
@@ -92,10 +93,14 @@ async function loadCompetition() {
   $("#stat-worth").textContent = toFa(Math.round(totalWorth));
   const opts = state.compGroups.map((g) => `<option value="${escapeHtml(g.id)}">${escapeHtml(g.id)}</option>`).join("");
   setSelectOptions($("#buy-group"), opts);
+  if ($("#buy-test-group")) setSelectOptions($("#buy-test-group"), opts);
   setSelectOptions($("#detail-group"), opts);
   setSelectOptions($("#test-group"), `<option value="">مدل سراسری</option>` + opts, "");
   setSelectOptions($("#run-group"), opts);
-  if (state.compGroups.length) showRunDataset(false);
+  if (state.compGroups.length) {
+    showRunDataset(false);
+    loadBoughtTestPhotos();
+  }
   $("#buy-class").innerHTML = (data.classes || []).map((n, i) => `<option value="${i}">${escapeHtml(n)}</option>`).join("");
   renderLeaderboard();
   loadAllRunChart();
@@ -176,17 +181,65 @@ function renderTestset() {
     const hardBadge = (state.testsetSet === "both" && t.test_set === "hard") ? " · سخت" : "";
     return `<div class="album-item">
       <img src="/api/competition/test-photos/image?file=${encodeURIComponent(t.file)}&test_set=${t.test_set || state.testsetSet || "test"}" alt="" />
-      <div class="testset-cap">${t.class_index == null ? "بدون دسته" : "دسته " + toFa(t.class_index + 1)} · ${escapeHtml(t.name)}${hardBadge}</div>
+      <div class="testset-cap">${t.number != null ? `#${toFa(t.number)} · ` : ""}${t.class_index == null ? "بدون دسته" : "دسته " + toFa(t.class_index + 1)} · ${escapeHtml(t.name)}${hardBadge}</div>
     </div>`;
   }).join("") || `<p class="summary">عکس تستی نیست.</p>`;
 }
 
+async function loadBoughtTestPhotos() {
+  const sel = $("#buy-test-group");
+  const el = $("#bought-test-grid");
+  if (!sel || !el || !sel.value) return;
+  try {
+    const data = await api(`/api/competition/groups/${encodeURIComponent(sel.value)}/test-photos`);
+    const photos = data.photos || [];
+    el.innerHTML = photos.map((t) => `<div class="album-item">
+      <img src="/api/competition/test-photos/image?file=${encodeURIComponent(t.file)}&test_set=test" alt="" />
+      <div class="testset-cap">${t.number != null ? `#${toFa(t.number)} · ` : ""}${t.class_index == null ? "بدون دسته" : "دسته " + toFa(t.class_index + 1)} · ${escapeHtml(t.name)}</div>
+    </div>`).join("") || `<p class="summary">این گروه هنوز عکس تستی نخریده است.</p>`;
+  } catch (ex) {
+    el.innerHTML = `<p class="summary">${escapeHtml(ex.message)}</p>`;
+  }
+}
+
+if ($("#buy-test-group")) {
+  $("#buy-test-group").addEventListener("change", loadBoughtTestPhotos);
+}
+
+if ($("#buy-test-btn")) {
+  $("#buy-test-btn").addEventListener("click", async () => {
+    const err = $("#buy-test-error");
+    err.hidden = true;
+    $("#buy-test-msg").textContent = "";
+    const body = new FormData();
+    body.append("group_id", $("#buy-test-group").value);
+    body.append("numbers", $("#buy-test-numbers").value);
+    if ($("#buy-test-price").value) body.append("price", $("#buy-test-price").value);
+    try {
+      const data = await api("/api/competition/test-photos/buy", { method: "POST", body });
+      $("#buy-test-msg").textContent =
+        `${toFa(data.bought.length)} عکس تست خریداری شد · مجموع ${toFa(Math.round(data.total))} · موجودی بعد ${toFa(Math.round(data.cash_after))}`;
+      $("#buy-test-numbers").value = "";
+      await loadCompetition();
+      await loadBoughtTestPhotos();
+    } catch (ex) {
+      err.hidden = false;
+      err.textContent = ex.message;
+    }
+  });
+}
+
 function renderLedger(items) {
+  const typeBadge = (t) => {
+    if (t.type === "buy") return `<span class="badge free">خرید</span>`;
+    if (t.type === "buy_test") return `<span class="badge">خرید عکس تست</span>`;
+    return `<span class="badge sold">فروش به بانک</span>`;
+  };
   $("#ledger-table").innerHTML = `
     <thead><tr><th>گروه</th><th>شماره عکس</th><th>نوع</th><th>قیمت</th><th>موجودی بعد</th><th>تاریخ</th></tr></thead>
     <tbody>${items.map((t) => `<tr>
       <td>${escapeHtml(t.group_id)}</td><td>${toFa(t.photo_number)}</td>
-      <td>${t.type === "buy" ? `<span class="badge free">خرید</span>` : `<span class="badge sold">فروش به بانک</span>`}</td><td>${toFa(Math.round(t.price))}</td>
+      <td>${typeBadge(t)}</td><td>${toFa(Math.round(t.price))}</td>
       <td>${toFa(Math.round(t.balance_after))}</td><td>${fmtLocal(t.created_at)}</td>
     </tr>`).join("") || `<tr><td colspan="6">هنوز خریدی ثبت نشده.</td></tr>`}</tbody>`;
 }
@@ -256,6 +309,7 @@ $("#save-settings").addEventListener("click", async () => {
   const body = new FormData();
   body.append("starting_capital", $("#set-capital").value);
   body.append("default_photo_price", $("#set-price").value);
+  if ($("#set-test-price")) body.append("test_photo_price", $("#set-test-price").value);
   body.append("sellback_rate", $("#set-sellback").value);
   try {
     await api("/api/competition/settings", { method: "POST", body });
@@ -421,11 +475,23 @@ $("#run-history").addEventListener("click", async (e) => {
 
 $("#run-epochs").addEventListener("input", (e) => { $("#run-epochs-val").textContent = toFa(e.target.value); });
 $("#run-group").addEventListener("change", () => showRunDataset(true));
+$("#run-cancel-btn").addEventListener("click", async () => {
+  const id = $("#run-group").value;
+  if (!id) return;
+  $("#run-cancel-btn").disabled = true;
+  try {
+    const st = await api(`/api/competition/train/${encodeURIComponent(id)}/cancel`, { method: "POST" });
+    $("#run-log").textContent = st.message || "در حال لغو...";
+  } catch (ex) { alert(ex.message); }
+});
+
 $("#run-btn").addEventListener("click", async () => {
   const id = $("#run-group").value;
   if (!id) { alert("اول یک تیم انتخاب کن."); return; }
   const btn = $("#run-btn");
+  const cancelBtn = $("#run-cancel-btn");
   btn.disabled = true;
+  cancelBtn.disabled = false;
   $("#run-results").innerHTML = "";
   $("#run-photos-summary").textContent = "عکس‌های تست";
   $("#run-summary").textContent = "";
@@ -446,6 +512,10 @@ $("#run-btn").addEventListener("click", async () => {
       st = await api(`/api/competition/train/${encodeURIComponent(id)}/status`);
       setProgress(st.total ? (st.epoch / st.total) * 90 : 10, `در حال آموزش مدل ${id}... ${st.message}`);
       if (!st.running) break;
+    }
+    if (st && st.cancelled) {
+      setProgress(0, st.message || "آموزش لغو شد.");
+      return;
     }
     if (!st || st.error) throw new Error(st?.error || "آموزش تمام نشد.");
     if (!st.done) throw new Error("آموزش در زمان مورد انتظار تمام نشد؛ دوباره تلاش کن.");
@@ -468,6 +538,7 @@ $("#run-btn").addEventListener("click", async () => {
     alert(ex.message);
   } finally {
     btn.disabled = false;
+    cancelBtn.disabled = true;
   }
 });
 
@@ -564,9 +635,19 @@ async function loadAllRunChart() {
 
 $("#all-epochs").addEventListener("input", (e) => { $("#all-epochs-val").textContent = toFa(e.target.value); });
 
+$("#run-all-cancel-btn").addEventListener("click", async () => {
+  $("#run-all-cancel-btn").disabled = true;
+  try {
+    const st = await api("/api/competition/run-all/cancel", { method: "POST" });
+    $("#all-log").textContent = st.message || "در حال لغو...";
+  } catch (ex) { alert(ex.message); }
+});
+
 $("#run-all-btn").addEventListener("click", async () => {
   const btn = $("#run-all-btn");
+  const cancelBtn = $("#run-all-cancel-btn");
   btn.disabled = true;
+  cancelBtn.disabled = false;
   $("#all-summary").textContent = "";
   const setProgress = (pct, msg) => {
     $("#all-progress").style.width = `${Math.max(0, Math.min(100, pct))}%`;
@@ -593,6 +674,14 @@ $("#run-all-btn").addEventListener("click", async () => {
       if (!st.running) break;
     }
     if (!st || st.error) throw new Error(st?.error || "اجرای تست همه تیم‌ها کامل نشد.");
+    if (st.cancelled) {
+      setProgress(st.total ? (st.completed / st.total) * 100 : 0, st.message || "اجرا لغو شد.");
+      $("#all-summary").textContent = st.message || "اجرا لغو شد.";
+      await loadCompetition();
+      renderAllChart(st.results || [], `${toFa((st.results || []).length)} تیم انجام‌شده قبل از لغو`);
+      renderAllTable(st.results || []);
+      return;
+    }
     setProgress(100, st.message || "تمام شد.");
     const skippedCount = (st.skipped || []).length;
     const avgAcc = (st.results || []).length
@@ -609,5 +698,6 @@ $("#run-all-btn").addEventListener("click", async () => {
     alert(ex.message);
   } finally {
     btn.disabled = false;
+    cancelBtn.disabled = true;
   }
 });
