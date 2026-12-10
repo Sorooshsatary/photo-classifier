@@ -166,7 +166,11 @@ class ImageClassifier:
         if min(counts) < 1:
             raise ValueError("حداقل ۱ عکس در هر دسته لازم است.")
 
+        if should_stop and should_stop():
+            raise RuntimeError("آموزش متوقف شد.")
         model = spec.build_model(num_classes=3, pretrained=spec.pretrained).to(device())
+        if should_stop and should_stop():
+            raise RuntimeError("آموزش متوقف شد.")
         ctx = TrainContext(
             epochs=epochs,
             batch_size=batch_size,
@@ -212,7 +216,11 @@ class ImageClassifier:
                     t_correct += 1
         return t_correct, t_scored
 
-    def predict_paths(self, paths: list[Path]) -> list[dict]:
+    def predict_paths(
+        self,
+        paths: list[Path],
+        should_stop: Callable[[], bool] | None = None,
+    ) -> list[dict]:
         if self.model is None:
             raise ValueError("اول مدل را آموزش بده.")
         tfm = self._eval_transform_for_current()
@@ -220,6 +228,8 @@ class ImageClassifier:
         results: list[dict] = []
         with torch.no_grad():
             for path in paths:
+                if should_stop and should_stop():
+                    raise RuntimeError("اجرا متوقف شد.")
                 try:
                     image = Image.open(path).convert("RGB")
                     results.append(self._predict_image(str(path), image, tfm))

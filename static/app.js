@@ -10,6 +10,8 @@ const state = {
   leaderSearch: "",
   boughtSearch: "",
   testPhotos: [],
+  activeSingleRun: null,
+  activeRunAllPoll: false,
 };
 
 // ساعت محلی مرورگر از روی زمان UTC ذخیره‌شده (2026-12-07T13:18:11+00:00)
@@ -577,6 +579,17 @@ async function showRunDataset(clearResults = true) {
     $("#run-dataset").textContent = ex.message;
   }
   renderRunHistory();
+  if (!state.activeSingleRun) {
+    try {
+      const st = await api(`/api/competition/train/${encodeURIComponent(id)}/status`);
+      if (st && st.running) {
+        monitorGroupRun(id, { runTestAfter: false });
+      } else {
+        $("#run-btn").disabled = false;
+        $("#run-cancel-btn").disabled = true;
+      }
+    } catch (_) {}
+  }
 }
 
 // کارت نتیجه یک عکس تست — هم برای اجرای تازه، هم برای دیدن اجرای قبلی از جدول
@@ -640,70 +653,116 @@ $("#run-history").addEventListener("click", async (e) => {
 
 $("#run-epochs").addEventListener("input", (e) => { $("#run-epochs-val").textContent = toFa(e.target.value); });
 $("#run-group").addEventListener("change", () => showRunDataset(true));
-$("#run-cancel-btn").addEventListener("click", async () => {
-  const id = $("#run-group").value;
-  if (!id) return;
-  $("#run-cancel-btn").disabled = true;
-  try {
-    const st = await api(`/api/competition/train/${encodeURIComponent(id)}/cancel`, { method: "POST" });
-    $("#run-log").textContent = st.message || "در حال لغو...";
-  } catch (ex) { alert(ex.message); }
-});
 
-$("#run-btn").addEventListener("click", async () => {
-  const id = $("#run-group").value;
-  if (!id) { alert("اول یک تیم انتخاب کن."); return; }
+async function monitorGroupRun(id, opts = {}) {
+  if (state.activeSingleRun) return;
+  const runTestAfter = opts.runTestAfter !== false;
   const btn = $("#run-btn");
   const cancelBtn = $("#run-cancel-btn");
+  const runCtx = { groupId: id, cancelledByUser: false, abortController: null };
+  state.activeSingleRun = runCtx;
   btn.disabled = true;
   cancelBtn.disabled = false;
-  $("#run-results").innerHTML = "";
-  $("#run-photos-summary").textContent = "عکس‌های تست";
-  $("#run-summary").textContent = "";
   const setProgress = (pct, msg) => {
     $("#run-progress").style.width = `${Math.max(0, Math.min(100, pct))}%`;
     $("#run-log").textContent = msg;
   };
   try {
-    const body = new FormData();
-    body.append("epochs", $("#run-epochs").value);
-    body.append("batch_size", "8");
-    body.append("arch", $("#run-arch").value);
-    await api(`/api/competition/train/${encodeURIComponent(id)}`, { method: "POST", body });
-    const epochs = Number($("#run-epochs").value);
-    let st = null;
+    let st = await api(`/api/competition/train/${encodeURIComponent(id)}/status`);
     for (let i = 0; i < 600; i++) {
-      await new Promise((r) => setTimeout(r, 2000));
-      st = await api(`/api/competition/train/${encodeURIComponent(id)}/status`);
-      setProgress(st.total ? (st.epoch / st.total) * 90 : 10, `در حال آموزش مدل ${id}... ${st.message}`);
+      const pct = st.total ? (st.epoch / st.total) * 90 : 10;
+      setProgress(pct, st.cancel ? (st.message || "در حال لغو آموزش...") : `در حال آموزش مدل ${id}... ${st.message}`);
       if (!st.running) break;
+      await new Promise((r) => setTimeout(r, 1200));
+      st = await api(`/api/competition/train/${encodeURIComponent(id)}/status`);
     }
-    if (st && st.cancelled) {
-      setProgress(0, st.message || "آموزش لغو شد.");
+    if ((st && st.cancelled) || runCtx.cancelledByUser) {
+      setProgress(0, st?.message || "آموزش توسط کاربر لغو شد.");
       return;
     }
     if (!st || st.error) throw new Error(st?.error || "آموزش تمام نشد.");
     if (!st.done) throw new Error("آموزش در زمان مورد انتظار تمام نشد؛ دوباره تلاش کن.");
+    if (!runTestAfter) {
+      setProgress(100, st.message || "آموزش تمام شد.");
+      return;
+    }
     setProgress(92, "آموزش تمام شد؛ در حال اجرای تست‌ها...");
     const tBody = new FormData();
     tBody.append("group_id", id);
-    tBody.append("epochs", $("#run-epochs").value);
-    tBody.append("test_set", $("#run-testset").value);
-    const data = await api("/api/competition/test-folder", { method: "POST", body: tBody });
+    tBody.append("epochs", opts.epochs || $("#run-epochs").value);
+    tBody.append("test_set", opts.testSet || $("#run-testset").value);
+    runCtx.abortController = new AbortController();
+    const data = await api("/api/competition/test-folder", {
+      method: "POST",
+      body: tBody,
+      signal: runCtx.abortController.signal,
+    });
     setProgress(100, "تمام شد.");
     const acc = data.accuracy == null ? "" : ` · دقت ${toFa(Math.round(data.accuracy * 100))}٪ روی ${toFa(data.scored)} عکس دارای برچسب واقعی (${toFa(data.correct)} درست)`;
     $("#run-summary").textContent = `${data.model} · ${toFa(data.results.length)} عکس تست${acc}`;
     $("#run-photos-summary").textContent = `عکس‌های تست (${toFa(data.results.length)} عکس)`;
     $("#run-results").innerHTML = data.results.map((item) => resultCard(item, data.classes)).join("");
     $("#run-photos-details").open = true;
+    state.activeSingleRun = null;
     await loadCompetition();
     renderRunHistory();
   } catch (ex) {
+    if (ex.name === "AbortError" || runCtx.cancelledByUser) {
+      setProgress(0, "اجرا توسط کاربر لغو شد.");
+      return;
+    }
     setProgress(0, ex.message);
     alert(ex.message);
   } finally {
+    state.activeSingleRun = null;
     btn.disabled = false;
     cancelBtn.disabled = true;
+  }
+}
+
+$("#run-cancel-btn").addEventListener("click", async () => {
+  const ctx = state.activeSingleRun;
+  const id = ctx?.groupId || $("#run-group").value;
+  if (!id) return;
+  const cancelBtn = $("#run-cancel-btn");
+  cancelBtn.disabled = true;
+  if (ctx) {
+    ctx.cancelledByUser = true;
+    if (ctx.abortController) ctx.abortController.abort();
+  }
+  try {
+    const st = await api(`/api/competition/train/${encodeURIComponent(id)}/cancel`, { method: "POST" });
+    $("#run-log").textContent = st.message || "در حال لغو آموزش...";
+  } catch (ex) {
+    cancelBtn.disabled = false;
+    alert(ex.message);
+  }
+});
+
+$("#run-btn").addEventListener("click", async () => {
+  const id = $("#run-group").value;
+  if (!id) { alert("اول یک تیم انتخاب کن."); return; }
+  if (state.activeSingleRun) return;
+  $("#run-results").innerHTML = "";
+  $("#run-photos-summary").textContent = "عکس‌های تست";
+  $("#run-summary").textContent = "";
+  $("#run-progress").style.width = "5%";
+  $("#run-log").textContent = `در حال شروع آموزش مدل ${id}...`;
+  try {
+    const body = new FormData();
+    body.append("epochs", $("#run-epochs").value);
+    body.append("batch_size", "8");
+    body.append("arch", $("#run-arch").value);
+    await api(`/api/competition/train/${encodeURIComponent(id)}`, { method: "POST", body });
+    await monitorGroupRun(id, {
+      runTestAfter: true,
+      epochs: $("#run-epochs").value,
+      testSet: $("#run-testset").value,
+    });
+  } catch (ex) {
+    $("#run-progress").style.width = "0%";
+    $("#run-log").textContent = ex.message;
+    alert(ex.message);
   }
 });
 
@@ -779,10 +838,23 @@ function renderAllTable(rows) {
 async function loadAllRunChart() {
   try {
     const st = await api("/api/competition/run-all/status");
+    if (st && st.running) {
+      const pct = st.total ? (st.completed / st.total) * 100 : 5;
+      $("#all-progress").style.width = `${Math.max(0, Math.min(100, pct))}%`;
+      $("#all-log").textContent = st.message || "";
+      if ((st.results || []).length) {
+        renderAllChart(st.results, `${toFa(st.completed)} از ${toFa(st.total)} تیم`);
+        renderAllTable(st.results);
+      }
+      monitorRunAll();
+      return;
+    }
     if (st && (st.results || []).length) {
       renderAllChart(st.results, `${toFa(st.results.length)} تیم تست‌شده (${escapeHtml(st.arch || "")})`);
       renderAllTable(st.results);
       if (st.message) $("#all-log").textContent = st.message;
+      $("#run-all-btn").disabled = false;
+      $("#run-all-cancel-btn").disabled = true;
       return;
     }
   } catch (_) {}
@@ -800,48 +872,36 @@ async function loadAllRunChart() {
 
 $("#all-epochs").addEventListener("input", (e) => { $("#all-epochs-val").textContent = toFa(e.target.value); });
 
-$("#run-all-cancel-btn").addEventListener("click", async () => {
-  $("#run-all-cancel-btn").disabled = true;
-  try {
-    const st = await api("/api/competition/run-all/cancel", { method: "POST" });
-    $("#all-log").textContent = st.message || "در حال لغو...";
-  } catch (ex) { alert(ex.message); }
-});
-
-$("#run-all-btn").addEventListener("click", async () => {
+async function monitorRunAll() {
+  if (state.activeRunAllPoll) return;
+  state.activeRunAllPoll = true;
   const btn = $("#run-all-btn");
   const cancelBtn = $("#run-all-cancel-btn");
   btn.disabled = true;
-  cancelBtn.disabled = false;
-  $("#all-summary").textContent = "";
   const setProgress = (pct, msg) => {
     $("#all-progress").style.width = `${Math.max(0, Math.min(100, pct))}%`;
     $("#all-log").textContent = msg;
   };
   try {
-    const body = new FormData();
-    body.append("arch", $("#all-arch").value);
-    body.append("epochs", $("#all-epochs").value);
-    body.append("batch_size", "8");
-    body.append("test_set", $("#all-testset").value);
-    body.append("prefix", $("#all-prefix").value.trim());
-    let st = await api("/api/competition/run-all", { method: "POST", body });
-    setProgress(5, st.message || "شروع شد...");
-    for (let i = 0; i < 1800; i++) {
-      await new Promise((r) => setTimeout(r, 1500));
-      st = await api("/api/competition/run-all/status");
+    let st = await api("/api/competition/run-all/status");
+    cancelBtn.disabled = !st.running || Boolean(st.cancel);
+    for (let i = 0; i < 2400; i++) {
       const pct = st.total ? (st.completed / st.total) * 100 : 5;
       setProgress(pct, st.message || "");
+      cancelBtn.disabled = !st.running || Boolean(st.cancel);
       if ((st.results || []).length) {
         renderAllChart(st.results, `${toFa(st.completed)} از ${toFa(st.total)} تیم`);
         renderAllTable(st.results);
       }
       if (!st.running) break;
+      await new Promise((r) => setTimeout(r, 1200));
+      st = await api("/api/competition/run-all/status");
     }
     if (!st || st.error) throw new Error(st?.error || "اجرای تست همه تیم‌ها کامل نشد.");
     if (st.cancelled) {
       setProgress(st.total ? (st.completed / st.total) * 100 : 0, st.message || "اجرا لغو شد.");
       $("#all-summary").textContent = st.message || "اجرا لغو شد.";
+      state.activeRunAllPoll = false;
       await loadCompetition();
       renderAllChart(st.results || [], `${toFa((st.results || []).length)} تیم انجام‌شده قبل از لغو`);
       renderAllTable(st.results || []);
@@ -855,6 +915,7 @@ $("#run-all-btn").addEventListener("click", async () => {
     $("#all-summary").textContent =
       `${toFa((st.results || []).length)} تیم با موفقیت تست شد · میانگین دقت: ${toFa(avgAcc)}٪` +
       (skippedCount ? ` · ${toFa(skippedCount)} تیم بدون عکس کافی رد شدند.` : "");
+    state.activeRunAllPoll = false;
     await loadCompetition();
     renderAllChart(st.results || [], `${toFa((st.results || []).length)} تیم تست‌شده`);
     renderAllTable(st.results || []);
@@ -862,7 +923,44 @@ $("#run-all-btn").addEventListener("click", async () => {
     setProgress(0, ex.message);
     alert(ex.message);
   } finally {
+    state.activeRunAllPoll = false;
     btn.disabled = false;
     cancelBtn.disabled = true;
+  }
+}
+
+$("#run-all-cancel-btn").addEventListener("click", async () => {
+  const cancelBtn = $("#run-all-cancel-btn");
+  cancelBtn.disabled = true;
+  try {
+    const st = await api("/api/competition/run-all/cancel", { method: "POST" });
+    $("#all-log").textContent = st.message || "در حال لغو...";
+    if (st.running && !state.activeRunAllPoll) {
+      monitorRunAll();
+    }
+  } catch (ex) {
+    cancelBtn.disabled = false;
+    alert(ex.message);
+  }
+});
+
+$("#run-all-btn").addEventListener("click", async () => {
+  if (state.activeRunAllPoll) return;
+  $("#all-summary").textContent = "";
+  $("#all-progress").style.width = "5%";
+  $("#all-log").textContent = "در حال شروع...";
+  try {
+    const body = new FormData();
+    body.append("arch", $("#all-arch").value);
+    body.append("epochs", $("#all-epochs").value);
+    body.append("batch_size", "8");
+    body.append("test_set", $("#all-testset").value);
+    body.append("prefix", $("#all-prefix").value.trim());
+    await api("/api/competition/run-all", { method: "POST", body });
+    await monitorRunAll();
+  } catch (ex) {
+    $("#all-progress").style.width = "0%";
+    $("#all-log").textContent = ex.message;
+    alert(ex.message);
   }
 });

@@ -498,8 +498,10 @@ def competition_train_group(group_id: str, epochs: int = Form(12),
                 state["message"] = f"شروع آموزش ({arch_spec.label})..."
                 metrics = group_classifier.train(
                     dataset_root, epochs=epochs, batch_size=batch_size,
-                    progress=lambda e, total, msg: state.update(
-                        {"epoch": e, "total": total, "message": msg}),
+                    progress=lambda e, total, msg: (
+                        not state.get("cancel")
+                        and state.update({"epoch": e, "total": total, "message": msg})
+                    ),
                     should_stop=lambda: bool(state.get("cancel")),
                     arch=arch,
                     seed=seed,
@@ -523,12 +525,13 @@ def competition_train_group(group_id: str, epochs: int = Form(12),
 @app.post("/api/competition/train/{group_id}/cancel")
 def competition_train_cancel(group_id: str) -> dict:
     gid = _require_valid_group_id(group_id)
-    state = group_train_states.get(gid)
-    if not state or not state.get("running"):
-        return {"group": gid, "running": False, "message": "آموزشی در حال اجرا نیست."}
-    state["cancel"] = True
-    state["message"] = "در حال لغو آموزش..."
-    return {"group": gid, **state}
+    with train_lock:
+        state = group_train_states.get(gid)
+        if not state or not state.get("running"):
+            return {"group": gid, "running": False, "message": "آموزشی در حال اجرا نیست."}
+        state["cancel"] = True
+        state["message"] = "در حال لغو آموزش..."
+        return {"group": gid, **state}
 
 
 @app.get("/api/competition/train/{group_id}/status")
@@ -589,8 +592,9 @@ def _evaluate_test_files(
     epochs: int | None,
     with_thumbs: bool = True,
     run_test_set: str = "test",
+    should_stop=None,
 ) -> dict:
-    results = model.predict_paths(files)
+    results = model.predict_paths(files, should_stop=should_stop)
     correct = 0
     scored = 0
     for path, row in zip(files, results):
@@ -722,7 +726,8 @@ def competition_run_all(
                 if run_all_state.get("cancel"):
                     break
                 run_all_state["current_group"] = gid
-                run_all_state["message"] = f"در حال آموزش و تست تیم {idx} از {len(ready_items)}: {gid}"
+                if not run_all_state.get("cancel"):
+                    run_all_state["message"] = f"در حال آموزش و تست تیم {idx} از {len(ready_items)}: {gid}"
                 dataset_root = _group_dataset_dir(gid)
                 group_classifier = ImageClassifier(_group_model_dir(gid))
                 group_classifier.class_names = classifier.class_names
@@ -733,6 +738,12 @@ def competition_run_all(
                         dataset_root,
                         epochs=epochs,
                         batch_size=batch_size,
+                        progress=lambda e, total, _m, _i=idx, _g=gid: (
+                            not run_all_state.get("cancel")
+                            and run_all_state.update({
+                                "message": f"تیم {_i} از {len(ready_items)}: {_g} · دور {e}/{total}"
+                            })
+                        ),
                         should_stop=lambda: bool(run_all_state.get("cancel")),
                         arch=arch,
                         seed=seed,
@@ -741,7 +752,8 @@ def competition_run_all(
                     break
                 model_label = f"مدل گروه {gid} ({arch_label})"
                 ev = _evaluate_test_files(group_classifier, gid, model_label, files, epochs,
-                                          with_thumbs=False, run_test_set=run_test_set)
+                                          with_thumbs=False, run_test_set=run_test_set,
+                                          should_stop=lambda: bool(run_all_state.get("cancel")))
                 run_all_state["results"].append({
                     "group_id": gid,
                     "photos_total": sum(counts),
@@ -782,11 +794,12 @@ def competition_run_all(
 
 @app.post("/api/competition/run-all/cancel")
 def competition_run_all_cancel() -> dict:
-    if not run_all_state.get("running"):
-        return {**run_all_state, "message": "اجرایی در حال انجام نیست."}
-    run_all_state["cancel"] = True
-    run_all_state["message"] = "در حال لغو اجرای همه تیم‌ها..."
-    return run_all_state
+    with train_lock:
+        if not run_all_state.get("running"):
+            return {**run_all_state, "message": "اجرایی در حال انجام نیست."}
+        run_all_state["cancel"] = True
+        run_all_state["message"] = "در حال لغو اجرای همه تیم‌ها..."
+        return dict(run_all_state)
 
 
 @app.get("/api/competition/run-all/status")
