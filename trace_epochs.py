@@ -11,7 +11,7 @@ import csv
 import tempfile
 from pathlib import Path
 
-from model_engine import ImageClassifier, list_images
+from model_engine import MODEL_ARCHS, ImageClassifier, list_images
 
 
 def main() -> None:
@@ -21,7 +21,7 @@ def main() -> None:
         "--arch",
         nargs="+",
         default=["small_cnn"],
-        help="Model arch(s): small_cnn mobilenet_v3 resnet18 resnet18_weak resnet18_shallow mlp linear knn",
+        help=f"Model arch(s): {' '.join(MODEL_ARCHS.keys())}",
     )
     parser.add_argument("--epochs", type=int, default=12, help="Number of epochs")
     parser.add_argument("--batch-size", type=int, default=8, help="Batch size")

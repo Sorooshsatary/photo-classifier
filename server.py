@@ -18,7 +18,8 @@ from starlette.middleware.sessions import SessionMiddleware
 
 import competition
 from accounts import USER_RE, load_users
-from model_engine import MODEL_ARCHS, SEED, SUPPORTED_EXTS, ImageClassifier, list_images
+from architectures import get_registry
+from model_engine import SEED, SUPPORTED_EXTS, ImageClassifier, list_images
 from competition import ALL_PHOTO, GROUP_DATASET, TEST_DIR, parse_numbers, parse_photo_number
 
 ROOT = Path(__file__).resolve().parent
@@ -258,6 +259,18 @@ def roll_seed(option: str = Form(...)) -> dict:
 
 # ---------------- مسابقه: خرید و فروش عکس (SQLite) ----------------
 
+def _require_arch(arch: str):
+    reg = get_registry()
+    if not reg.has(arch):
+        raise HTTPException(400, f"مدل نامعتبر: {arch}")
+    return reg.get(arch)
+
+
+@app.get("/api/archs")
+def list_archs() -> dict:
+    return {"archs": get_registry().list_metadata()}
+
+
 @app.get("/api/competition/state")
 def competition_state() -> dict:
     photos = competition.list_photos()
@@ -268,6 +281,7 @@ def competition_state() -> dict:
         "test_total": len(list_images(TEST_DIR)),
         "groups_count": len(competition.leaderboard()),
         "classes": classifier.class_names,
+        "archs": get_registry().list_metadata(),
     }
 
 
@@ -414,8 +428,7 @@ def competition_train_group(group_id: str, epochs: int = Form(12),
                             arch: str = Form("resnet18_weak"),
                             seed: int = Form(SEED)) -> dict:
     gid = _require_valid_group_id(group_id)
-    if arch not in MODEL_ARCHS:
-        raise HTTPException(400, f"مدل نامعتبر: {arch}")
+    arch_spec = _require_arch(arch)
     epochs = max(3, min(40, int(epochs)))
     batch_size = max(2, min(16, int(batch_size)))
     dataset_root = _group_dataset_dir(gid)
@@ -431,7 +444,7 @@ def competition_train_group(group_id: str, epochs: int = Form(12),
         if state["running"]:
             raise HTTPException(409, "آموزش این گروه در حال اجراست.")
         state.update({"running": True, "epoch": 0, "total": epochs,
-                      "message": f"شروع آموزش ({MODEL_ARCHS[arch]['label']})...",
+                      "message": f"شروع آموزش ({arch_spec.label})...",
                       "error": None, "done": False, "metrics": None})
     group_classifier = ImageClassifier(model_dir)
     group_classifier.class_names = classifier.class_names
@@ -441,7 +454,7 @@ def competition_train_group(group_id: str, epochs: int = Form(12),
             if train_exec_lock.locked():
                 state["message"] = "در صف انتظار آموزش..."
             with train_exec_lock:
-                state["message"] = f"شروع آموزش ({MODEL_ARCHS[arch]['label']})..."
+                state["message"] = f"شروع آموزش ({arch_spec.label})..."
                 metrics = group_classifier.train(
                     dataset_root, epochs=epochs, batch_size=batch_size,
                     progress=lambda e, total, msg: state.update(
@@ -544,9 +557,9 @@ def competition_test_folder(group_id: str | None = Form(None),
     if group_id:
         gid = _require_valid_group_id(group_id)
         model = ImageClassifier(_group_model_dir(gid))
-        arch_info = MODEL_ARCHS.get(model.arch)
-        if arch_info:
-            model_label = f"مدل گروه {gid} ({arch_info['label']})"
+        reg = get_registry()
+        if reg.has(model.arch):
+            model_label = f"مدل گروه {gid} ({reg.get(model.arch).label})"
         else:
             model_label = f"مدل گروه {gid}"
         if not model.is_ready():
@@ -567,8 +580,7 @@ def competition_run_all(
     seed: int = Form(SEED),
     prefix: str = Form(""),
 ) -> dict:
-    if arch not in MODEL_ARCHS:
-        raise HTTPException(400, f"مدل نامعتبر: {arch}")
+    arch_spec = _require_arch(arch)
     files = list_images(TEST_DIR)
     if not files:
         raise HTTPException(400, "پوشه test خالی است؛ عکس تست داخل آن بگذار.")
@@ -604,14 +616,14 @@ def competition_run_all(
             "total": len(ready_items),
             "completed": 0,
             "current_group": ready_items[0][0],
-            "message": f"شروع تست {len(ready_items)} تیم با {MODEL_ARCHS[arch]['label']}...",
+            "message": f"شروع تست {len(ready_items)} تیم با {arch_spec.label}...",
             "results": [],
             "skipped": skipped,
         })
 
     def work() -> None:
         try:
-            arch_label = MODEL_ARCHS[arch]["label"]
+            arch_label = arch_spec.label
             for idx, (gid, counts) in enumerate(ready_items, start=1):
                 run_all_state["current_group"] = gid
                 run_all_state["message"] = f"در حال آموزش و تست تیم {idx} از {len(ready_items)}: {gid}"
@@ -754,8 +766,7 @@ def start_train(
     arch: str = Form("small_cnn"),
     seed: int = Form(SEED),
 ) -> dict:
-    if arch not in MODEL_ARCHS:
-        raise HTTPException(400, f"مدل نامعتبر: {arch}")
+    arch_spec = _require_arch(arch)
     epochs = max(3, min(40, int(epochs)))
     batch_size = max(2, min(16, int(batch_size)))
     with train_lock:
@@ -766,7 +777,7 @@ def start_train(
                 "running": True,
                 "epoch": 0,
                 "total": epochs,
-                "message": f"شروع آموزش ({MODEL_ARCHS[arch]['label']})...",
+                "message": f"شروع آموزش ({arch_spec.label})...",
                 "error": None,
                 "done": False,
                 "metrics": None,
@@ -778,7 +789,7 @@ def start_train(
             if train_exec_lock.locked():
                 train_state["message"] = "در صف انتظار آموزش..."
             with train_exec_lock:
-                train_state["message"] = f"شروع آموزش ({MODEL_ARCHS[arch]['label']})..."
+                train_state["message"] = f"شروع آموزش ({arch_spec.label})..."
                 metrics = classifier.train(
                     DATASET,
                     epochs=epochs,

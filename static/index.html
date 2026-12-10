@@ -159,18 +159,7 @@
         <p class="summary">تیم را انتخاب کن؛ مدل فقط با عکس‌هایی که همان تیم خریده آموزش می‌بیند و بعد هر ۶۰ عکس تست روی آن اجرا می‌شود.</p>
         <div class="row" style="justify-content:flex-start">
           <select id="run-group"></select>
-          <select id="run-arch">
-            <option value="small_cnn">SmallCNN</option>
-            <option value="resnet18_l2">ResNet18-L2 (تا لایه ۲)</option>
-            <option value="resnet18_l3">ResNet18-L3 (تا لایه ۳)</option>
-            <option value="resnet18_weak" selected>ResNet18-Weak (پیش‌فرض)</option>
-            <option value="mobilenet_v3">MobileNetV3 (Transfer Learning)</option>
-            <option value="resnet18">ResNet18 (Transfer Learning)</option>
-            <option value="resnet18_shallow">ResNet18 Shallow (تا لایه ۲ + L2)</option>
-            <option value="mlp">MLP (شبکه تمام‌متصل)</option>
-            <option value="linear">Linear / Softmax Regression</option>
-            <option value="knn">k-NN (نزدیک‌ترین همسایه)</option>
-          </select>
+          <select id="run-arch"></select>
           <label>دور آموزش
             <input id="run-epochs" type="range" min="3" max="40" value="12" />
             <b id="run-epochs-val">۱۲</b>
@@ -197,18 +186,7 @@
         <h2 class="comp-h">اجرای تست برای همه تیم‌ها</h2>
         <p class="summary">همهٔ تیم‌هایی که در هر ۳ دسته حداقل ۱ عکس خریده‌اند به‌صورت خودکار آموزش می‌بینند، روی ۶۰ عکس تست سنجیده می‌شوند و نمودار وضعیتشان رسم می‌شود.</p>
         <div class="row" style="justify-content:flex-start;flex-wrap:wrap">
-          <select id="all-arch">
-            <option value="small_cnn">SmallCNN</option>
-            <option value="resnet18_l2">ResNet18-L2 (تا لایه ۲)</option>
-            <option value="resnet18_l3">ResNet18-L3 (تا لایه ۳)</option>
-            <option value="resnet18_weak" selected>ResNet18-Weak (پیش‌فرض)</option>
-            <option value="mobilenet_v3">MobileNetV3 (Transfer Learning)</option>
-            <option value="resnet18">ResNet18 (Transfer Learning)</option>
-            <option value="resnet18_shallow">ResNet18 Shallow (تا لایه ۲ + L2)</option>
-            <option value="mlp">MLP (شبکه تمام‌متصل)</option>
-            <option value="linear">Linear / Softmax Regression</option>
-            <option value="knn">k-NN (نزدیک‌ترین همسایه)</option>
-          </select>
+          <select id="all-arch"></select>
           <label>دور آموزش
             <input id="all-epochs" type="range" min="3" max="40" value="12" />
             <b id="all-epochs-val">۱۲</b>
@@ -238,6 +216,6 @@
 
           </main>
 
-    <script src="/app.js?v=7"></script>
+    <script src="/app.js?v=8"></script>
   </body>
 </html>

@@ -62,10 +62,22 @@ function setSelectOptions(el, html, fallback = "") {
 
 loadCompetition().catch((err) => { $("#status").textContent = err.message; });
 
+function renderArchSelects(archs) {
+  const items = archs || [];
+  if (!items.length) return;
+  const def = items.find((a) => a.default)?.key || items[0].key;
+  const html = items
+    .map((a) => `<option value="${escapeHtml(a.key)}">${escapeHtml(a.display_label || a.label)}</option>`)
+    .join("");
+  if ($("#run-arch")) setSelectOptions($("#run-arch"), html, def);
+  if ($("#all-arch")) setSelectOptions($("#all-arch"), html, def);
+}
+
 // ---------------- مسابقه ----------------
 async function loadCompetition() {
   const data = await api("/api/competition/state");
   state.comp = data;
+  renderArchSelects(data.archs);
   $("#set-capital").value = data.settings.starting_capital;
   $("#set-price").value = data.settings.default_photo_price;
   $("#set-sellback").value = data.settings.sellback_rate;
