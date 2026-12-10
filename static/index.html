@@ -90,6 +90,7 @@
             <select id="testset-set">
               <option value="test">تست معمولی (۷۵ عکس)</option>
               <option value="hard">تست سخت (۱۵ عکس)</option>
+              <option value="both">هر دو (۹۰ عکس)</option>
             </select>
           </label>
         </div>
@@ -98,8 +99,7 @@
         <div class="row" style="justify-content:flex-start">
           <select id="test-group"><option value="">مدل سراسری</option></select>
           <button id="train-group-btn" class="ghost-btn" type="button">آموزش مدل گروه</button>
-          <button id="test-folder-btn" class="primary" type="button">تست پوشه test</button>
-          <label style="display:flex;align-items:center;gap:6px"><input type="checkbox" id="testset-include-hard" /> تست سخت هم باشد (۱۵ عکس)</label>
+          <button id="test-folder-btn" class="primary" type="button">اجرای تست</button>
         </div>
         <p class="summary" id="comp-test-summary">مدل گروه فقط از عکس‌هایی که آن گروه خریده آموزش می‌بیند.</p>
         <div class="results" id="comp-test-results"></div>
@@ -165,11 +165,17 @@
 
       <section id="panel-run" class="panel">
         <h2 class="comp-h">اجرای تست یک تیم</h2>
-        <p class="summary">تیم را انتخاب کن؛ مدل فقط با عکس‌هایی که همان تیم خریده آموزش می‌بیند و بعد ۷۵ عکس تست معمولی روی آن اجرا می‌شود. اگر تیک «تست سخت» را بزنی، ۱۵ عکس سخت هم به تست اضافه می‌شود (۹۰ عکس).</p>
+        <p class="summary">تیم را انتخاب کن؛ مدل فقط با عکس‌هایی که همان تیم خریده آموزش می‌بیند و بعد عکس‌های تست مجموعه انتخاب‌شده روی آن اجرا می‌شود.</p>
         <div class="row" style="justify-content:flex-start">
           <select id="run-group"></select>
           <select id="run-arch"></select>
-          <label style="display:flex;align-items:center;gap:6px"><input type="checkbox" id="run-include-hard" /> تست سخت هم باشد (۱۵ عکس)</label>
+          <label>مجموعه تست
+            <select id="run-testset">
+              <option value="test">تست معمولی (۷۵ عکس)</option>
+              <option value="hard">تست سخت (۱۵ عکس)</option>
+              <option value="both">هر دو (۹۰ عکس)</option>
+            </select>
+          </label>
           <label>دور آموزش
             <input id="run-epochs" type="range" min="3" max="40" value="12" />
             <b id="run-epochs-val">۱۲</b>
@@ -194,14 +200,20 @@
 
       <section id="panel-allrun" class="panel">
         <h2 class="comp-h">اجرای تست برای همه تیم‌ها</h2>
-        <p class="summary">همهٔ تیم‌هایی که در هر ۳ دسته حداقل ۱ عکس خریده‌اند به‌صورت خودکار آموزش می‌بینند، روی ۷۵ عکس تست سنجیده می‌شوند و نمودار وضعیتشان رسم می‌شود. با تیک تست سخت، ۱۵ عکس سخت هم به تست اضافه می‌شود.</p>
+        <p class="summary">همهٔ تیم‌هایی که در هر ۳ دسته حداقل ۱ عکس خریده‌اند به‌صورت خودکار آموزش می‌بینند، روی عکس‌های تست مجموعه انتخاب‌شده سنجیده می‌شوند و نمودار وضعیتشان رسم می‌شود.</p>
         <div class="row" style="justify-content:flex-start;flex-wrap:wrap">
           <select id="all-arch"></select>
           <label>دور آموزش
             <input id="all-epochs" type="range" min="3" max="40" value="12" />
             <b id="all-epochs-val">۱۲</b>
           </label>
-          <label style="display:flex;align-items:center;gap:6px"><input type="checkbox" id="all-include-hard" /> تست سخت هم باشد (۱۵ عکس)</label>
+          <label>مجموعه تست
+            <select id="all-testset">
+              <option value="test">تست معمولی (۷۵ عکس)</option>
+              <option value="hard">تست سخت (۱۵ عکس)</option>
+              <option value="both">هر دو (۹۰ عکس)</option>
+            </select>
+          </label>
           <input id="all-prefix" type="text" placeholder="فیلتر پیشوند (مثلاً test_ یا خالی = همه)" dir="ltr" style="text-align:left;min-width:210px" />
           <button id="run-all-btn" class="primary" type="button">اجرای تست همه تیم‌ها</button>
         </div>
@@ -227,6 +239,6 @@
 
           </main>
 
-    <script src="/app.js?v=10"></script>
+    <script src="/app.js?v=11"></script>
   </body>
 </html>

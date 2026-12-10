@@ -151,8 +151,16 @@ function renderBoughtPhotos() {
 
 async function loadTestset() {
   const set = state.testsetSet || "test";
-  const testPhotos = await api(`/api/competition/test-photos?test_set=${set}`);
-  state.testPhotos = testPhotos.photos || [];
+  if (set === "both") {
+    const [main, hard] = await Promise.all([
+      api("/api/competition/test-photos?test_set=test"),
+      api("/api/competition/test-photos?test_set=hard"),
+    ]);
+    state.testPhotos = [...(main.photos || []), ...(hard.photos || [])];
+  } else {
+    const testPhotos = await api(`/api/competition/test-photos?test_set=${set}`);
+    state.testPhotos = testPhotos.photos || [];
+  }
   renderTestset();
 }
 
@@ -164,10 +172,13 @@ $("#testset-set").addEventListener("change", () => {
 function renderTestset() {
   const el = $("#testset-grid");
   if (!el) return;
-  el.innerHTML = (state.testPhotos || []).map((t) => `<div class="album-item">
+  el.innerHTML = (state.testPhotos || []).map((t) => {
+    const hardBadge = (state.testsetSet === "both" && t.test_set === "hard") ? " · سخت" : "";
+    return `<div class="album-item">
       <img src="/api/competition/test-photos/image?file=${encodeURIComponent(t.file)}&test_set=${t.test_set || state.testsetSet || "test"}" alt="" />
-      <div class="testset-cap">${t.class_index == null ? "بدون دسته" : "دسته " + toFa(t.class_index + 1)} · ${escapeHtml(t.name)}</div>
-    </div>`).join("") || `<p class="summary">عکس تستی نیست.</p>`;
+      <div class="testset-cap">${t.class_index == null ? "بدون دسته" : "دسته " + toFa(t.class_index + 1)} · ${escapeHtml(t.name)}${hardBadge}</div>
+    </div>`;
+  }).join("") || `<p class="summary">عکس تستی نیست.</p>`;
 }
 
 function renderLedger(items) {
@@ -316,7 +327,6 @@ $("#test-folder-btn").addEventListener("click", async () => {
   const body = new FormData();
   if ($("#test-group").value) body.append("group_id", $("#test-group").value);
   body.append("test_set", state.testsetSet || "test");
-  body.append("include_hard", $("#testset-include-hard").checked ? "true" : "false");
   try {
     const data = await api("/api/competition/test-folder", { method: "POST", body });
     const acc = data.accuracy == null ? "" : ` · دقت ${toFa(Math.round(data.accuracy * 100))}٪ روی ${toFa(data.scored)} عکس دارای برچسب واقعی`;
@@ -443,8 +453,7 @@ $("#run-btn").addEventListener("click", async () => {
     const tBody = new FormData();
     tBody.append("group_id", id);
     tBody.append("epochs", $("#run-epochs").value);
-    tBody.append("test_set", "test");
-    tBody.append("include_hard", $("#run-include-hard").checked ? "true" : "false");
+    tBody.append("test_set", $("#run-testset").value);
     const data = await api("/api/competition/test-folder", { method: "POST", body: tBody });
     setProgress(100, "تمام شد.");
     const acc = data.accuracy == null ? "" : ` · دقت ${toFa(Math.round(data.accuracy * 100))}٪ روی ${toFa(data.scored)} عکس دارای برچسب واقعی (${toFa(data.correct)} درست)`;
@@ -568,7 +577,7 @@ $("#run-all-btn").addEventListener("click", async () => {
     body.append("arch", $("#all-arch").value);
     body.append("epochs", $("#all-epochs").value);
     body.append("batch_size", "8");
-    body.append("include_hard", $("#all-include-hard").checked ? "true" : "false");
+    body.append("test_set", $("#all-testset").value);
     body.append("prefix", $("#all-prefix").value.trim());
     let st = await api("/api/competition/run-all", { method: "POST", body });
     setProgress(5, st.message || "شروع شد...");

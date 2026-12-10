@@ -511,17 +511,17 @@ def _test_dir(test_set: str) -> Path:
     raise HTTPException(400, "مجموعه تست نامعتبر است.")
 
 
-def _resolve_test_files(test_set: str, include_hard: bool) -> tuple[list[Path], str]:
+def _resolve_test_files(test_set: str) -> tuple[list[Path], str]:
     """فایل‌های تست را برمی‌گرداند + برچسب مجموعه‌ای که اجرا می‌شود.
-    include_hard یعنی ۱۵ عکس سخت هم به تست اضافه شود."""
+    سه حالت: معمولی (۷۵ عکس)، سخت (۱۵ عکس)، هر دو (۹۰ عکس)."""
     name = (test_set or "test").strip().lower()
-    if name not in ("test", "hard"):
-        raise HTTPException(400, "مجموعه تست نامعتبر است.")
-    if name == "hard" and not include_hard:
+    if name == "hard":
         return list_images(TEST_HARD_DIR), "hard"
-    if include_hard:
+    if name == "both":
         return list_images(TEST_DIR) + list_images(TEST_HARD_DIR), "both"
-    return list_images(TEST_DIR), "test"
+    if name == "test":
+        return list_images(TEST_DIR), "test"
+    raise HTTPException(400, "مجموعه تست نامعتبر است.")
 
 
 def _evaluate_test_files(
@@ -581,9 +581,8 @@ def _evaluate_test_files(
 @app.post("/api/competition/test-folder")
 def competition_test_folder(group_id: str | None = Form(None),
                            epochs: int | None = Form(None),
-                           test_set: str = Form("test"),
-                           include_hard: bool = Form(False)) -> dict:
-    files, run_test_set = _resolve_test_files(test_set, include_hard)
+                           test_set: str = Form("test")) -> dict:
+    files, run_test_set = _resolve_test_files(test_set)
     if not files:
         raise HTTPException(400, "پوشه تست خالی است؛ عکس تست داخل آن بگذار.")
     gid: str | None = None
@@ -613,10 +612,10 @@ def competition_run_all(
     batch_size: int = Form(8),
     seed: int = Form(SEED),
     prefix: str = Form(""),
-    include_hard: bool = Form(False),
+    test_set: str = Form("test"),
 ) -> dict:
     arch_spec = _require_arch(arch)
-    files, run_test_set = _resolve_test_files("test", include_hard)
+    files, run_test_set = _resolve_test_files(test_set)
     if not files:
         raise HTTPException(400, "پوشه test خالی است؛ عکس تست داخل آن بگذار.")
     epochs = max(3, min(40, int(epochs)))
