@@ -278,10 +278,33 @@ def competition_groups() -> dict:
     return {"groups": competition.leaderboard()}
 
 
+def _require_valid_group_id(group_id: str) -> str:
+    try:
+        return competition.validate_group_id(group_id)
+    except ValueError as exc:
+        raise HTTPException(400, str(exc))
+
+
+def _group_dataset_dir(group_id: str) -> Path:
+    try:
+        return competition.group_dataset_dir(group_id)
+    except ValueError as exc:
+        raise HTTPException(400, str(exc))
+
+
+def _group_model_dir(group_id: str) -> Path:
+    gid = _require_valid_group_id(group_id)
+    try:
+        return competition.safe_child_dir(MODELS, f"group_{gid}")
+    except ValueError as exc:
+        raise HTTPException(400, str(exc))
+
+
 @app.get("/api/competition/groups/{group_id}")
 def competition_group(group_id: str) -> dict:
+    gid = _require_valid_group_id(group_id)
     try:
-        return competition.group_portfolio(group_id)
+        return competition.group_portfolio(gid)
     except ValueError as exc:
         raise HTTPException(404, str(exc))
 
@@ -297,11 +320,13 @@ def competition_create_group(group_id: str = Form(...), name: str = Form(""),
 
 @app.delete("/api/competition/groups/{group_id}")
 def competition_delete_group(group_id: str) -> dict:
+    gid = _require_valid_group_id(group_id)
+    model_dir = _group_model_dir(gid)
     try:
-        out = competition.delete_group(group_id)
+        out = competition.delete_group(gid)
     except ValueError as exc:
         raise HTTPException(400, str(exc))
-    shutil.rmtree(MODELS / f"group_{group_id}", ignore_errors=True)
+    shutil.rmtree(model_dir, ignore_errors=True)
     return out
 
 
@@ -345,7 +370,8 @@ def competition_sell(group_id: str = Form(...), numbers: str = Form(...)) -> dic
 
 @app.get("/api/competition/ledger")
 def competition_ledger(group_id: str | None = None, limit: int = 200) -> dict:
-    return {"items": competition.ledger(group_id, limit)}
+    gid = _require_valid_group_id(group_id) if group_id else None
+    return {"items": competition.ledger(gid, limit)}
 
 
 @app.get("/api/competition/leaderboard")
@@ -366,14 +392,16 @@ def competition_train_group(group_id: str, epochs: int = Form(12),
                             batch_size: int = Form(8),
                             arch: str = Form("small_cnn"),
                             seed: int = Form(SEED)) -> dict:
+    gid = _require_valid_group_id(group_id)
     if arch not in MODEL_ARCHS:
         raise HTTPException(400, f"مدل نامعتبر: {arch}")
     epochs = max(3, min(40, int(epochs)))
     batch_size = max(2, min(16, int(batch_size)))
-    dataset_root = GROUP_DATASET / group_id
+    dataset_root = _group_dataset_dir(gid)
+    model_dir = _group_model_dir(gid)
     if not dataset_root.exists():
         raise HTTPException(400, "این گروه هنوز عکسی نخریده است.")
-    state = group_train_states.setdefault(group_id, {
+    state = group_train_states.setdefault(gid, {
         "running": False, "epoch": 0, "total": 0,
         "message": "هنوز آموزشی شروع نشده.", "error": None, "done": False,
         "metrics": None,
@@ -384,7 +412,7 @@ def competition_train_group(group_id: str, epochs: int = Form(12),
         state.update({"running": True, "epoch": 0, "total": epochs,
                       "message": f"شروع آموزش ({MODEL_ARCHS[arch]['label']})...",
                       "error": None, "done": False, "metrics": None})
-    group_classifier = ImageClassifier(MODELS / f"group_{group_id}")
+    group_classifier = ImageClassifier(model_dir)
     group_classifier.class_names = classifier.class_names
 
     def work() -> None:
@@ -408,22 +436,24 @@ def competition_train_group(group_id: str, epochs: int = Form(12),
             state["running"] = False
 
     threading.Thread(target=work, daemon=True).start()
-    return {"group": group_id, "train": state}
+    return {"group": gid, "train": state}
 
 
 @app.get("/api/competition/train/{group_id}/status")
 def competition_train_status(group_id: str) -> dict:
-    state = group_train_states.get(group_id)
+    gid = _require_valid_group_id(group_id)
+    state = group_train_states.get(gid)
     if not state:
-        return {"group": group_id, "running": False, "epoch": 0, "total": 0,
+        return {"group": gid, "running": False, "epoch": 0, "total": 0,
                 "message": "هنوز آموزشی شروع نشده.", "error": None,
                 "done": False, "metrics": None}
-    return {"group": group_id, **state}
+    return {"group": gid, **state}
 
 
 @app.get("/api/competition/groups/{group_id}/dataset")
 def competition_group_dataset(group_id: str) -> dict:
-    root = GROUP_DATASET / group_id
+    gid = _require_valid_group_id(group_id)
+    root = _group_dataset_dir(gid)
     classes = classifier.class_names
     per_class = []
     for i, name in enumerate(classes):
@@ -431,7 +461,7 @@ def competition_group_dataset(group_id: str) -> dict:
         per_class.append({"index": i, "name": name, "count": len(files)})
     total = sum(c["count"] for c in per_class)
     ready = all(c["count"] >= 1 for c in per_class)
-    return {"group": group_id, "classes": per_class, "total": total,
+    return {"group": gid, "classes": per_class, "total": total,
             "ready": ready,
             "message": "آماده آموزش است." if ready else
             "برای آموزش، هر دسته حداقل ۱ عکس خریده‌شده لازم دارد."}
@@ -443,15 +473,17 @@ def competition_test_folder(group_id: str | None = Form(None),
     files = list_images(TEST_DIR)
     if not files:
         raise HTTPException(400, "پوشه test خالی است؛ عکس تست داخل آن بگذار.")
+    gid: str | None = None
     if group_id:
-        model = ImageClassifier(MODELS / f"group_{group_id}")
+        gid = _require_valid_group_id(group_id)
+        model = ImageClassifier(_group_model_dir(gid))
         arch_info = MODEL_ARCHS.get(model.arch)
         if arch_info:
-            model_label = f"مدل گروه {group_id} ({arch_info['label']})"
+            model_label = f"مدل گروه {gid} ({arch_info['label']})"
         else:
-            model_label = f"مدل گروه {group_id}"
+            model_label = f"مدل گروه {gid}"
         if not model.is_ready():
-            raise HTTPException(400, f"مدل گروه {group_id} هنوز آموزش ندیده است.")
+            raise HTTPException(400, f"مدل گروه {gid} هنوز آموزش ندیده است.")
     else:
         model = classifier
         model_label = "مدل سراسری"
@@ -483,7 +515,7 @@ def competition_test_folder(group_id: str | None = Form(None),
         except Exception:
             row["thumb"] = ""
     accuracy = (correct / scored) if scored else None
-    run = competition.record_test_run(group_id, model_label, results, accuracy,
+    run = competition.record_test_run(gid, model_label, results, accuracy,
                                       correct=correct, scored=scored, epochs=epochs)
     counts: dict[str, int] = {name: 0 for name in model.class_names}
     for row in results:

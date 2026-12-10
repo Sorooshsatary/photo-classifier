@@ -7,10 +7,12 @@
   (اولین عدد داخل اسم، مثلا 12.jpg یا photo-12.jpg -> 12).
 - تست: پوشه test/ اسکن می‌شود؛ اگر عکس تست داخل زیرپوشه‌ای به اسم یکی از
   دسته‌ها باشد، دقت هم حساب می‌شود، وگرنه فقط برچسب + اطمینان برمی‌گردد.
-- خرید: در یک تراکنش دیتابیس انجام می‌شود؛ عکس فقط به یک گروه فروخته می‌شود،
-  پول گروه کم می‌شود، عکس به دیتاست آموزشی آن گروه (به دسته انتخاب‌شده) و به
-  دیتاست سراسری کپی می‌شود و ردیف دفتر ثبت می‌شود.
-- فروش: برگشت به بانک با نرخ sellback_rate ضربدر قیمت خرید.
+- خرید: در یک تراکنش انجام می‌شود؛ هر عکس را چند گروه (و حتی یک گروه چندبار)
+  می‌توانند بخرند، پول گروه کم می‌شود، یک کپی یکتا به دیتاست آموزشی آن گروه
+  (در دسته واقعی شماره عکس، و برای شماره‌های خارج از بازه در دسته انتخاب‌شده)
+  و به دیتاست سراسری اضافه می‌شود و ردیف دفتر ثبت می‌شود.
+- فروش: برگشت به بانک با نرخ sellback_rate ضربدر قیمت خرید، و حذف همان نسخه
+  از دیتاست گروه و دیتاست سراسری.
 """
 from __future__ import annotations
 
@@ -30,7 +32,9 @@ DATA_DIR = ROOT / "data"
 ALL_PHOTO = ROOT / "all-photo"
 TEST_DIR = ROOT / "test"
 GROUP_DATASET = ROOT / "dataset_groups"
+GLOBAL_DATASET = ROOT / "dataset"
 DB_PATH = DATA_DIR / "competition.db"
+GROUP_ID_RE = re.compile(r"^[A-Za-z0-9][A-Za-z0-9_-]{0,63}$")
 # تیم‌های حذف‌شده در جدول deleted_groups در همین SQLite ثبت می‌شوند تا با
 # ری‌استارت سرور دوباره ساخته نشوند.
 
@@ -244,27 +248,49 @@ def _save_deleted_groups(deleted: set) -> None:
                 (gid, _now()))
 
 
+def validate_group_id(group_id: str) -> str:
+    """اعتبارسنجی شناسه گروه برای جلوگیری از کاراکترهای خطرناک و خروج از مسیر مجاز."""
+    gid = str(group_id or "").strip()
+    if not gid:
+        raise ValueError("شناسه گروه خالی است.")
+    if not GROUP_ID_RE.match(gid):
+        raise ValueError(
+            "شناسه گروه نامعتبر است؛ فقط حروف انگلیسی، عدد، خط تیره (-) و زیرخط (_) "
+            "مجاز است و باید با حرف یا عدد شروع شود."
+        )
+    return gid
+
+
+def safe_child_dir(base: Path, child_name: str) -> Path:
+    """مسیر زیرپوشه را درون پوشهٔ پایه اعتبارسنجی می‌کند."""
+    base_resolved = base.resolve()
+    target = (base_resolved / child_name).resolve()
+    if target == base_resolved or not target.is_relative_to(base_resolved):
+        raise ValueError("مسیر گروه نامعتبر است.")
+    return target
+
+
+def group_dataset_dir(group_id: str) -> Path:
+    gid = validate_group_id(group_id)
+    return safe_child_dir(GROUP_DATASET, gid)
+
+
 def ensure_group(group_id: str, name: str | None = None) -> dict:
     init_db()
-    group_id = str(group_id).strip()
-    if not group_id:
-        raise ValueError("شناسه گروه خالی است.")
-    # ساخت دوبارهٔ یک تیم حذف‌شده یعنی برگرداندنش: از لیست حذف‌شده‌ها درمی‌آید.
-    deleted = _load_deleted_groups()
-    if group_id in deleted:
-        deleted.discard(group_id)
-        _save_deleted_groups(deleted)
+    gid = validate_group_id(group_id)
     settings = get_settings()
     with _lock, _connect() as conn:
-        row = conn.execute("SELECT * FROM groups WHERE id=?", (group_id,)).fetchone()
+        # ساخت دوبارهٔ یک تیم حذف‌شده یعنی برگرداندنش: از لیست حذف‌شده‌ها درمی‌آید.
+        conn.execute("DELETE FROM deleted_groups WHERE id=?", (gid,))
+        row = conn.execute("SELECT * FROM groups WHERE id=?", (gid,)).fetchone()
         if row is None:
             conn.execute(
                 "INSERT INTO groups(id, name, cash, starting_capital, created_at) "
                 "VALUES(?, ?, ?, ?, ?)",
-                (group_id, name or group_id, settings["starting_capital"],
+                (gid, (name or "").strip() or gid, settings["starting_capital"],
                  settings["starting_capital"], _now()),
             )
-            row = conn.execute("SELECT * FROM groups WHERE id=?", (group_id,)).fetchone()
+            row = conn.execute("SELECT * FROM groups WHERE id=?", (gid,)).fetchone()
     return dict(row)
 
 
@@ -281,9 +307,7 @@ def create_group(group_id: str, name: str | None = None,
                  capital: float | None = None) -> dict:
     """ساخت یک تیم جدید؛ اگر تیم از قبل فعال باشد خطا می‌دهد."""
     init_db()
-    gid = str(group_id).strip()
-    if not gid:
-        raise ValueError("شناسه گروه خالی است.")
+    gid = validate_group_id(group_id)
     if capital is not None and float(capital) < 0:
         raise ValueError("سرمایه شروع نمی‌تواند منفی باشد.")
     settings = get_settings()
@@ -304,29 +328,29 @@ def delete_group(group_id: str) -> dict:
     """حذف یک تیم. فقط وقتی ممکن است که تیم هیچ عکسی نداشته باشد؛
     در غیر این صورت اول باید عکس‌هایش را به بانک پس بدهد."""
     init_db()
-    group_id = str(group_id).strip()
-    if not group_id:
-        raise ValueError("شناسه گروه خالی است.")
+    gid = validate_group_id(group_id)
+    dataset_dir = group_dataset_dir(gid)
     with _lock, _connect() as conn:
-        _group_row(conn, group_id)
+        _group_row(conn, gid)
         owned = conn.execute(
-            "SELECT COUNT(*) FROM holdings WHERE group_id=?", (group_id,)
+            "SELECT COUNT(*) FROM holdings WHERE group_id=?", (gid,)
         ).fetchone()[0]
         if owned:
             raise ValueError(
                 f"این تیم هنوز {owned} عکس دارد؛ اول عکس‌هایش را به بانک پس بده.")
-        conn.execute("DELETE FROM holdings WHERE group_id=?", (group_id,))
+        conn.execute("DELETE FROM holdings WHERE group_id=?", (gid,))
         conn.execute(
             "DELETE FROM test_run_items WHERE run_id IN "
-            "(SELECT id FROM test_runs WHERE group_id=?)", (group_id,))
-        conn.execute("DELETE FROM test_runs WHERE group_id=?", (group_id,))
-        conn.execute("DELETE FROM groups WHERE id=?", (group_id,))
-    # ثبت در فایل حذف‌شده‌ها تا با ری‌استارت سرور دوباره ساخته نشود.
-    deleted = _load_deleted_groups()
-    deleted.add(group_id)
-    _save_deleted_groups(deleted)
-    shutil.rmtree(GROUP_DATASET / group_id, ignore_errors=True)
-    return {"deleted": group_id}
+            "(SELECT id FROM test_runs WHERE group_id=?)", (gid,))
+        conn.execute("DELETE FROM test_runs WHERE group_id=?", (gid,))
+        conn.execute("DELETE FROM groups WHERE id=?", (gid,))
+        # ثبت در جدول حذف‌شده‌ها تا با ری‌استارت سرور دوباره ساخته نشود.
+        conn.execute(
+            "INSERT OR IGNORE INTO deleted_groups(id, deleted_at) VALUES(?, ?)",
+            (gid, _now()),
+        )
+    shutil.rmtree(dataset_dir, ignore_errors=True)
+    return {"deleted": gid}
 
 
 def _group_row(conn, group_id: str):
@@ -347,64 +371,161 @@ def class_for_number(number: int) -> int | None:
     return None
 
 
+def _dataset_class_dirs(group_id: str, class_index: int) -> tuple[Path, Path]:
+    return (
+        group_dataset_dir(group_id) / f"class_{class_index}",
+        GLOBAL_DATASET / f"class_{class_index}",
+    )
+
+
+def _holding_stem(group_id: str, number: int, holding_id: int) -> str:
+    return f"{group_id}_{number}_h{holding_id}"
+
+
+def _legacy_stem(group_id: str, number: int) -> str:
+    return f"{group_id}_{number}"
+
+
+def _matching_stem_files(directory: Path, stem: str) -> list[Path]:
+    if not directory.is_dir():
+        return []
+    return [p for p in directory.iterdir() if p.is_file() and p.stem == stem]
+
+
+def _copy_holding_to_datasets(
+    group_id: str,
+    number: int,
+    holding_id: int,
+    source: Path,
+    class_index: int,
+    copied_paths: list[Path],
+) -> None:
+    stem = _holding_stem(group_id, number, holding_id)
+    ext = source.suffix.lower()
+    for dest_root in _dataset_class_dirs(group_id, class_index):
+        dest_root.mkdir(parents=True, exist_ok=True)
+        dest = dest_root / f"{stem}{ext}"
+        shutil.copyfile(source, dest)
+        copied_paths.append(dest)
+
+
+def _unlink_paths(paths: list[Path]) -> None:
+    for path in paths:
+        path.unlink(missing_ok=True)
+
+
+def _files_to_remove_for_sold_holding(
+    conn,
+    group_id: str,
+    number: int,
+    holding_id: int,
+    class_index: int,
+) -> list[Path]:
+    dirs = _dataset_class_dirs(group_id, class_index)
+    per_holding: list[Path] = []
+    for dest_root in dirs:
+        per_holding.extend(_matching_stem_files(dest_root, _holding_stem(group_id, number, holding_id)))
+    if per_holding:
+        return per_holding
+
+    # سازگاری با فایل‌های قدیمی که بدون پسوند _h{id} ذخیره شده‌اند
+    remaining_rows = conn.execute(
+        "SELECT id FROM holdings WHERE group_id=? AND photo_number=? AND class_index=?",
+        (group_id, number, class_index),
+    ).fetchall()
+    legacy_still_needed = any(
+        not any(
+            _matching_stem_files(dest_root, _holding_stem(group_id, number, int(r["id"])))
+            for dest_root in dirs
+        )
+        for r in remaining_rows
+    )
+    if legacy_still_needed:
+        return []
+
+    legacy_files: list[Path] = []
+    for dest_root in dirs:
+        legacy_files.extend(_matching_stem_files(dest_root, _legacy_stem(group_id, number)))
+    return legacy_files
+
+
 def rescan_photos() -> dict:
     """all-photo/ را اسکن کن؛ عکس جدید را با قیمت پیش‌فرض اضافه کن.
 
-    دسته هر عکس از روی شماره‌اش حساب می‌شود، پس عکس‌های قدیمی که با
-    دسته پیش‌فرض ۰ ثبت شده‌اند هم اینجا اصلاح می‌شوند. اگر عکس فروخته‌شده‌ای
-    دسته‌اش عوض شد، کپی‌هایش در پوشه‌های دیتاست هم به دسته درست منتقل می‌شوند
-    تا فروش برگشتی بعدی از جای درست پاکشان کند.
+    دسته هر عکس از روی شماره‌اش حساب می‌شود، پس عکس‌های قدیمی یا دارایی‌هایی
+    که با دسته نادرست ثبت شده‌اند هم اینجا اصلاح می‌شوند و کپی‌هایشان در
+    پوشه‌های دیتاست به دسته درست منتقل می‌شوند.
     """
     init_db()
     settings = get_settings()
     ALL_PHOTO.mkdir(parents=True, exist_ok=True)
     TEST_DIR.mkdir(parents=True, exist_ok=True)
     added, updated, skipped = 0, 0, 0
-    with _lock, _connect() as conn:
-        for path in list_images(ALL_PHOTO):
-            number = parse_photo_number(path.name)
-            if number is None:
-                skipped += 1
-                continue
-            rel = path.relative_to(ALL_PHOTO).as_posix()
-            cls = class_for_number(number)
-            row = conn.execute("SELECT * FROM photos WHERE number=?", (number,)).fetchone()
-            if row is None:
-                conn.execute(
-                    "INSERT INTO photos(number, filename, rel_path, price, class_index) "
-                    "VALUES(?, ?, ?, ?, ?)",
-                    (number, path.name, rel, settings["default_photo_price"],
-                     cls if cls is not None else 0),
-                )
-                added += 1
-            else:
-                touched = False
-                if row["filename"] != path.name or row["rel_path"] != rel:
-                    conn.execute(
-                        "UPDATE photos SET filename=?, rel_path=? WHERE number=?",
-                        (path.name, rel, number),
-                    )
-                    touched = True
-                if cls is not None and int(row["class_index"]) != cls:
-                    source = ALL_PHOTO / row["rel_path"]
-                    holders = conn.execute(
-                        "SELECT DISTINCT group_id FROM holdings WHERE photo_number=?",
-                        (number,),
-                    ).fetchall()
-                    if source.is_file():
-                        for h in holders:
-                            _remove_from_datasets(h["group_id"], number, int(row["class_index"]))
-                            _copy_to_datasets(h["group_id"], number, source, cls)
-                    conn.execute(
-                        "UPDATE holdings SET class_index=? WHERE photo_number=?",
-                        (cls, number),
-                    )
-                    conn.execute(
-                        "UPDATE photos SET class_index=? WHERE number=?", (cls, number)
-                    )
-                    touched = True
-                if touched:
-                    updated += 1
+    copied_paths: list[Path] = []
+    old_files_to_remove: list[Path] = []
+    with _lock:
+        try:
+            with _connect() as conn:
+                for path in list_images(ALL_PHOTO):
+                    number = parse_photo_number(path.name)
+                    if number is None:
+                        skipped += 1
+                        continue
+                    rel = path.relative_to(ALL_PHOTO).as_posix()
+                    cls = class_for_number(number)
+                    row = conn.execute("SELECT * FROM photos WHERE number=?", (number,)).fetchone()
+                    if row is None:
+                        conn.execute(
+                            "INSERT INTO photos(number, filename, rel_path, price, class_index) "
+                            "VALUES(?, ?, ?, ?, ?)",
+                            (number, path.name, rel, settings["default_photo_price"],
+                             cls if cls is not None else 0),
+                        )
+                        added += 1
+                    else:
+                        touched = False
+                        if row["filename"] != path.name or row["rel_path"] != rel:
+                            conn.execute(
+                                "UPDATE photos SET filename=?, rel_path=? WHERE number=?",
+                                (path.name, rel, number),
+                            )
+                            touched = True
+                        if cls is not None:
+                            mismatched = conn.execute(
+                                "SELECT id, group_id, class_index FROM holdings "
+                                "WHERE photo_number=? AND class_index!=?",
+                                (number, cls),
+                            ).fetchall()
+                            if mismatched and path.is_file():
+                                for h in mismatched:
+                                    old_cls = int(h["class_index"])
+                                    gid = h["group_id"]
+                                    hid = int(h["id"])
+                                    _copy_holding_to_datasets(gid, number, hid, path, cls, copied_paths)
+                                    for dest_root in _dataset_class_dirs(gid, old_cls):
+                                        old_files_to_remove.extend(
+                                            _matching_stem_files(dest_root, _holding_stem(gid, number, hid))
+                                        )
+                                        old_files_to_remove.extend(
+                                            _matching_stem_files(dest_root, _legacy_stem(gid, number))
+                                        )
+                            if mismatched:
+                                conn.execute(
+                                    "UPDATE holdings SET class_index=? WHERE photo_number=? AND class_index!=?",
+                                    (cls, number, cls),
+                                )
+                                touched = True
+                            if int(row["class_index"]) != cls:
+                                conn.execute(
+                                    "UPDATE photos SET class_index=? WHERE number=?", (cls, number)
+                                )
+                                touched = True
+                        if touched:
+                            updated += 1
+        except Exception:
+            _unlink_paths(copied_paths)
+            raise
+        _unlink_paths(old_files_to_remove)
     total = len(list_images(ALL_PHOTO))
     return {"added": added, "updated": updated, "skipped_no_number": skipped,
             "files_in_folder": total}
@@ -423,15 +544,16 @@ def list_photos(status: str | None = None) -> list[dict]:
 
 
 def list_all_holdings() -> list[dict]:
-    """دارایی همه تیم‌ها، تجمیع‌شده برای هر (تیم، عکس)."""
+    """دارایی همه تیم‌ها، تجمیع‌شده برای هر (تیم، عکس، دسته)."""
     init_db()
     with _connect() as conn:
         rows = conn.execute(
             "SELECT h.group_id, h.photo_number, COUNT(*) AS quantity, "
-            "SUM(h.bought_price) AS total_paid, MAX(h.class_index) AS class_index, "
+            "SUM(h.bought_price) AS total_paid, h.class_index AS class_index, "
             "p.filename, p.price FROM holdings h "
             "JOIN photos p ON p.number = h.photo_number "
-            "GROUP BY h.group_id, h.photo_number ORDER BY h.photo_number, h.group_id"
+            "GROUP BY h.group_id, h.photo_number, h.class_index "
+            "ORDER BY h.photo_number, h.group_id, h.class_index"
         ).fetchall()
     return [dict(r) for r in rows]
 
@@ -462,129 +584,133 @@ def set_photo_price(number: int, price: float) -> dict:
     return get_photo(number)
 
 
-def _copy_to_datasets(group_id: str, number: int, source: Path, class_index: int) -> None:
-    for dest_root in (GROUP_DATASET / group_id / f"class_{class_index}",
-                      ROOT / "dataset" / f"class_{class_index}"):
-        dest_root.mkdir(parents=True, exist_ok=True)
-        shutil.copyfile(source, dest_root / f"{group_id}_{number}{source.suffix.lower()}")
-
-
-def _remove_from_datasets(group_id: str, number: int, class_index: int) -> None:
-    for dest_root in (GROUP_DATASET / group_id / f"class_{class_index}",
-                      ROOT / "dataset" / f"class_{class_index}"):
-        for path in dest_root.glob(f"{group_id}_{number}.*"):
-            path.unlink(missing_ok=True)
-
-
 def buy_photos(group_id: str, numbers_text: str, class_index: int = 0,
                price_override: float | None = None) -> dict:
-    """خرید چند عکس در یک تراکنش؛ اگر یکی نشد، هیچ‌کدام انجام نمی‌شود.
+    """خرید چند عکس در یک تراکنش اتمی (دیتابیس + فایل)؛ در صورت خطا برمی‌گردد.
 
     هر عکس را هر تیم می‌تواند بخرد، حتی اگر تیم دیگری هم خریده باشد؛
-    هر خرید یک نسخه جدا در دارایی آن تیم است (خرید دوباره همان عکس برای
-    همان تیم هم با ثبت دوباره فرم ممکن است).
+    هر خرید یک ردیف دارایی و یک فایل جداگانه با شناسه خرید می‌سازد.
+    برای عکس‌های شماره‌دار ۱ تا ۱۲۰ دسته واقعی از شماره عکس گرفته می‌شود.
     """
+    gid = validate_group_id(group_id)
     if class_index not in (0, 1, 2):
         raise ValueError("دسته باید ۰، ۱ یا ۲ باشد.")
     numbers = parse_numbers(numbers_text)
     if not numbers:
         raise ValueError("هیچ شماره عکسی ندادی.")
     init_db()
-    with _lock, _connect() as conn:
-        group = _group_row(conn, str(group_id).strip())
-        cash = float(group["cash"])
-        plan = []
-        total = 0.0
-        for number in numbers:
-            row = conn.execute("SELECT * FROM photos WHERE number=?", (number,)).fetchone()
-            if row is None:
-                raise ValueError(f"عکس شماره {number} در all-photo نیست.")
-            source = ALL_PHOTO / row["rel_path"]
-            if not source.is_file():
-                raise ValueError(f"فایل عکس شماره {number} پیدا نشد.")
-            price = float(price_override) if price_override is not None else float(row["price"])
-            if price < 0:
-                raise ValueError("قیمت نمی‌تواند منفی باشد.")
-            total += price
-            plan.append((dict(row), price, source))
-        if cash < total:
-            raise ValueError(
-                f"موجودی گروه {cash:.0f} است ولی مجموع خرید {total:.0f} است.")
-        bought = []
-        for photo, price, source in plan:
-            cash -= price
-            conn.execute(
-                "INSERT INTO holdings(group_id, photo_number, bought_price, "
-                "class_index, bought_at) VALUES(?, ?, ?, ?, ?)",
-                (group["id"], photo["number"], price, class_index, _now()),
-            )
-            conn.execute(
-                "UPDATE groups SET cash=? WHERE id=?", (cash, group["id"])
-            )
-            conn.execute(
-                "INSERT INTO transactions(group_id, photo_number, type, price, "
-                "balance_after, created_at) VALUES(?, ?, 'buy', ?, ?, ?)",
-                (group["id"], photo["number"], price, cash, _now()),
-            )
-            _copy_to_datasets(group["id"], photo["number"], source, class_index)
-            bought.append({**photo, "price_paid": price, "class_index": class_index})
-        return {"group": group["id"], "bought": bought, "total": total,
-                "cash_after": cash}
+    copied_paths: list[Path] = []
+    with _lock:
+        try:
+            with _connect() as conn:
+                group = _group_row(conn, gid)
+                cash = float(group["cash"])
+                plan = []
+                total = 0.0
+                for number in numbers:
+                    row = conn.execute("SELECT * FROM photos WHERE number=?", (number,)).fetchone()
+                    if row is None:
+                        raise ValueError(f"عکس شماره {number} در all-photo نیست.")
+                    source = ALL_PHOTO / row["rel_path"]
+                    if not source.is_file():
+                        raise ValueError(f"فایل عکس شماره {number} پیدا نشد.")
+                    price = float(price_override) if price_override is not None else float(row["price"])
+                    if price < 0:
+                        raise ValueError("قیمت نمی‌تواند منفی باشد.")
+                    canonical_cls = class_for_number(number)
+                    effective_cls = canonical_cls if canonical_cls is not None else class_index
+                    total += price
+                    plan.append((dict(row), price, source, effective_cls))
+                if cash < total:
+                    raise ValueError(
+                        f"موجودی گروه {cash:.0f} است ولی مجموع خرید {total:.0f} است.")
+                bought = []
+                for photo, price, source, effective_cls in plan:
+                    cash -= price
+                    cur = conn.execute(
+                        "INSERT INTO holdings(group_id, photo_number, bought_price, "
+                        "class_index, bought_at) VALUES(?, ?, ?, ?, ?)",
+                        (group["id"], photo["number"], price, effective_cls, _now()),
+                    )
+                    holding_id = int(cur.lastrowid)
+                    conn.execute(
+                        "UPDATE groups SET cash=? WHERE id=?", (cash, group["id"])
+                    )
+                    conn.execute(
+                        "INSERT INTO transactions(group_id, photo_number, type, price, "
+                        "balance_after, created_at) VALUES(?, ?, 'buy', ?, ?, ?)",
+                        (group["id"], photo["number"], price, cash, _now()),
+                    )
+                    _copy_holding_to_datasets(
+                        group["id"], photo["number"], holding_id, source, effective_cls, copied_paths
+                    )
+                    bought.append({**photo, "price_paid": price, "class_index": effective_cls})
+                return {"group": group["id"], "bought": bought, "total": total,
+                        "cash_after": cash}
+        except Exception:
+            _unlink_paths(copied_paths)
+            raise
 
 
 def sell_photos(group_id: str, numbers_text: str) -> dict:
     """فروش برگشتی به بانک با نرخ sellback_rate؛ هر شماره یک نسخه پس می‌دهد."""
+    gid = validate_group_id(group_id)
     numbers = parse_numbers(numbers_text)
     if not numbers:
         raise ValueError("هیچ شماره عکسی ندادی.")
     settings = get_settings()
     rate = settings["sellback_rate"]
     init_db()
-    with _lock, _connect() as conn:
-        group = _group_row(conn, str(group_id).strip())
-        cash = float(group["cash"])
-        plan = []
-        for number in numbers:
-            row = conn.execute(
-                "SELECT * FROM holdings WHERE group_id=? AND photo_number=? "
-                "ORDER BY id LIMIT 1", (group["id"], number)
-            ).fetchone()
-            if row is None:
-                raise ValueError(f"عکس شماره {number} مال این گروه نیست.")
-            plan.append((number, dict(row)))
-        sold = []
-        total = 0.0
-        for number, row in plan:
-            price = float(row["bought_price"] or 0) * rate
-            total += price
-            cash += price
-            conn.execute("DELETE FROM holdings WHERE id=?", (row["id"],))
-            conn.execute("UPDATE groups SET cash=? WHERE id=?", (cash, group["id"]))
-            conn.execute(
-                "INSERT INTO transactions(group_id, photo_number, type, price, "
-                "balance_after, created_at) VALUES(?, ?, 'sell', ?, ?, ?)",
-                (group["id"], number, price, cash, _now()),
-            )
-            remaining = conn.execute(
-                "SELECT COUNT(*) FROM holdings WHERE group_id=? AND photo_number=? AND class_index=?",
-                (group["id"], number, int(row["class_index"])),
-            ).fetchone()[0]
-            if not remaining:
-                _remove_from_datasets(group["id"], number, int(row["class_index"]))
-            sold.append({"number": number, "price": price})
-        return {"group": group["id"], "sold": sold, "total": total,
-                "cash_after": cash, "sellback_rate": rate}
+    files_to_remove: list[Path] = []
+    with _lock:
+        with _connect() as conn:
+            group = _group_row(conn, gid)
+            cash = float(group["cash"])
+            plan = []
+            for number in numbers:
+                row = conn.execute(
+                    "SELECT * FROM holdings WHERE group_id=? AND photo_number=? "
+                    "ORDER BY id LIMIT 1", (group["id"], number)
+                ).fetchone()
+                if row is None:
+                    raise ValueError(f"عکس شماره {number} مال این گروه نیست.")
+                plan.append((number, dict(row)))
+            sold = []
+            total = 0.0
+            for number, row in plan:
+                price = float(row["bought_price"] or 0) * rate
+                total += price
+                cash += price
+                holding_id = int(row["id"])
+                cls = int(row["class_index"])
+                conn.execute("DELETE FROM holdings WHERE id=?", (holding_id,))
+                conn.execute("UPDATE groups SET cash=? WHERE id=?", (cash, group["id"]))
+                conn.execute(
+                    "INSERT INTO transactions(group_id, photo_number, type, price, "
+                    "balance_after, created_at) VALUES(?, ?, 'sell', ?, ?, ?)",
+                    (group["id"], number, price, cash, _now()),
+                )
+                files_to_remove.extend(
+                    _files_to_remove_for_sold_holding(conn, group["id"], number, holding_id, cls)
+                )
+                sold.append({"number": number, "price": price})
+        # حذف فایل‌ها فقط پس از ثبت نهایی تراکنش دیتابیس انجام می‌شود
+        _unlink_paths(files_to_remove)
+    return {"group": group["id"], "sold": sold, "total": total,
+            "cash_after": cash, "sellback_rate": rate}
 
 
 def group_portfolio(group_id: str) -> dict:
     init_db()
+    gid = validate_group_id(group_id)
     with _connect() as conn:
-        group = _group_row(conn, str(group_id).strip())
+        group = _group_row(conn, gid)
         holdings = conn.execute(
             "SELECT h.photo_number AS number, COUNT(*) AS quantity, "
-            "SUM(h.bought_price) AS bought_price, MAX(h.class_index) AS class_index, "
+            "SUM(h.bought_price) AS bought_price, h.class_index AS class_index, "
             "p.filename FROM holdings h JOIN photos p ON p.number = h.photo_number "
-            "WHERE h.group_id=? GROUP BY h.photo_number ORDER BY h.photo_number",
+            "WHERE h.group_id=? GROUP BY h.photo_number, h.class_index "
+            "ORDER BY h.photo_number, h.class_index",
             (group["id"],),
         ).fetchall()
         ledger = conn.execute(
@@ -632,11 +758,12 @@ def leaderboard() -> list[dict]:
 
 def ledger(group_id: str | None = None, limit: int = 200) -> list[dict]:
     init_db()
+    gid = validate_group_id(group_id) if group_id else None
     with _connect() as conn:
-        if group_id:
+        if gid:
             rows = conn.execute(
                 "SELECT * FROM transactions WHERE group_id=? ORDER BY id DESC LIMIT ?",
-                (group_id, limit),
+                (gid, limit),
             ).fetchall()
         else:
             rows = conn.execute(
