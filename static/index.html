@@ -159,9 +159,16 @@
         <div class="row" style="justify-content:flex-start">
           <select id="run-group"></select>
           <select id="run-arch">
-            <option value="small_cnn">SmallCNN (پیش‌فرض)</option>
+            <option value="small_cnn">SmallCNN</option>
+            <option value="resnet18_l2">ResNet18-L2 (تا لایه ۲)</option>
+            <option value="resnet18_l3">ResNet18-L3 (تا لایه ۳)</option>
+            <option value="resnet18_weak" selected>ResNet18-Weak (پیش‌فرض)</option>
             <option value="mobilenet_v3">MobileNetV3 (Transfer Learning)</option>
             <option value="resnet18">ResNet18 (Transfer Learning)</option>
+            <option value="resnet18_shallow">ResNet18 Shallow (تا لایه ۲ + L2)</option>
+            <option value="mlp">MLP (شبکه تمام‌متصل)</option>
+            <option value="linear">Linear / Softmax Regression</option>
+            <option value="knn">k-NN (نزدیک‌ترین همسایه)</option>
           </select>
           <label>دور آموزش
             <input id="run-epochs" type="range" min="3" max="40" value="12" />

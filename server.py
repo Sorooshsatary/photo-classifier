@@ -390,7 +390,7 @@ def competition_export():
 @app.post("/api/competition/train/{group_id}")
 def competition_train_group(group_id: str, epochs: int = Form(12),
                             batch_size: int = Form(8),
-                            arch: str = Form("small_cnn"),
+                            arch: str = Form("resnet18_weak"),
                             seed: int = Form(SEED)) -> dict:
     gid = _require_valid_group_id(group_id)
     if arch not in MODEL_ARCHS:
@@ -617,8 +617,11 @@ def class_image(index: int, name: str):
 def start_train(
     epochs: int = Form(12),
     batch_size: int = Form(8),
+    arch: str = Form("small_cnn"),
     seed: int = Form(SEED),
 ) -> dict:
+    if arch not in MODEL_ARCHS:
+        raise HTTPException(400, f"مدل نامعتبر: {arch}")
     epochs = max(3, min(40, int(epochs)))
     batch_size = max(2, min(16, int(batch_size)))
     with train_lock:
@@ -629,7 +632,7 @@ def start_train(
                 "running": True,
                 "epoch": 0,
                 "total": epochs,
-                "message": "شروع آموزش...",
+                "message": f"شروع آموزش ({MODEL_ARCHS[arch]['label']})...",
                 "error": None,
                 "done": False,
                 "metrics": None,
@@ -641,7 +644,7 @@ def start_train(
             if train_exec_lock.locked():
                 train_state["message"] = "در صف انتظار آموزش..."
             with train_exec_lock:
-                train_state["message"] = "شروع آموزش..."
+                train_state["message"] = f"شروع آموزش ({MODEL_ARCHS[arch]['label']})..."
                 metrics = classifier.train(
                     DATASET,
                     epochs=epochs,
@@ -649,6 +652,7 @@ def start_train(
                     progress=lambda e, total, msg: train_state.update(
                         {"epoch": e, "total": total, "message": msg}
                     ),
+                    arch=arch,
                     seed=seed,
                 )
             train_state.update({"metrics": metrics, "done": True, "message": "آموزش تمام شد."})

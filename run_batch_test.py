@@ -164,7 +164,12 @@ def main() -> None:
     parser.add_argument("--base-url", default="http://127.0.0.1:7860", help="Server base URL")
     parser.add_argument("--prefix", default="test_", help="Only test groups starting with this prefix")
     parser.add_argument("--groups", nargs="*", default=None, help="Explicit group IDs (overrides --prefix)")
-    parser.add_argument("--arch", nargs="+", default=["small_cnn"], help="Model arch(s): small_cnn mobilenet_v3 resnet18")
+    parser.add_argument(
+        "--arch",
+        nargs="+",
+        default=["resnet18_weak"],
+        help="Model arch(s): small_cnn mobilenet_v3 resnet18 resnet18_weak resnet18_l2 resnet18_l3 resnet18_shallow mlp linear knn",
+    )
     parser.add_argument("--seed", nargs="+", type=int, default=[42], help="Seed(s) to run")
     parser.add_argument("--epochs", type=int, default=12, help="Training epochs")
     parser.add_argument("--batch-size", type=int, default=8, help="Batch size")
