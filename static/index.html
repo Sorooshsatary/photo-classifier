@@ -7,7 +7,7 @@
     <link rel="preconnect" href="https://fonts.googleapis.com" />
     <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
     <link href="https://fonts.googleapis.com/css2?family=Vazirmatn:wght@400;500;700;800;900&display=swap" rel="stylesheet" />
-    <link rel="stylesheet" href="/style.css?v=6" />
+    <link rel="stylesheet" href="/style.css?v=7" />
   </head>
   <body>
     <header class="top">
@@ -31,6 +31,7 @@
       <button class="tab" data-tab="photos" type="button">مجموعه عکس‌ها</button>
       <button class="tab" data-tab="testset" type="button">مجموعه تست</button>
       <button class="tab" data-tab="run" type="button">اجرای تست</button>
+      <button class="tab" data-tab="allrun" type="button">تست همه تیم‌ها</button>
       <button class="tab" data-tab="ledger" type="button">دفتر خرید و فروش</button>
       <button class="tab" data-tab="teams" type="button">تیم‌ها و تنظیمات</button>
     </nav>
@@ -192,8 +193,51 @@
         </details>
       </section>
 
+      <section id="panel-allrun" class="panel">
+        <h2 class="comp-h">اجرای تست برای همه تیم‌ها</h2>
+        <p class="summary">همهٔ تیم‌هایی که در هر ۳ دسته حداقل ۱ عکس خریده‌اند به‌صورت خودکار آموزش می‌بینند، روی ۶۰ عکس تست سنجیده می‌شوند و نمودار وضعیتشان رسم می‌شود.</p>
+        <div class="row" style="justify-content:flex-start;flex-wrap:wrap">
+          <select id="all-arch">
+            <option value="small_cnn">SmallCNN</option>
+            <option value="resnet18_l2">ResNet18-L2 (تا لایه ۲)</option>
+            <option value="resnet18_l3">ResNet18-L3 (تا لایه ۳)</option>
+            <option value="resnet18_weak" selected>ResNet18-Weak (پیش‌فرض)</option>
+            <option value="mobilenet_v3">MobileNetV3 (Transfer Learning)</option>
+            <option value="resnet18">ResNet18 (Transfer Learning)</option>
+            <option value="resnet18_shallow">ResNet18 Shallow (تا لایه ۲ + L2)</option>
+            <option value="mlp">MLP (شبکه تمام‌متصل)</option>
+            <option value="linear">Linear / Softmax Regression</option>
+            <option value="knn">k-NN (نزدیک‌ترین همسایه)</option>
+          </select>
+          <label>دور آموزش
+            <input id="all-epochs" type="range" min="3" max="40" value="12" />
+            <b id="all-epochs-val">۱۲</b>
+          </label>
+          <input id="all-prefix" type="text" placeholder="فیلتر پیشوند (مثلاً test_ یا خالی = همه)" dir="ltr" style="text-align:left;min-width:210px" />
+          <button id="run-all-btn" class="primary" type="button">اجرای تست همه تیم‌ها</button>
+        </div>
+        <div class="progress-wrap">
+          <div class="bar"><i id="all-progress" style="width:0%"></i></div>
+          <p id="all-log">آماده‌ای؟ مدل را انتخاب کن و روی دکمه بزن.</p>
+        </div>
+        <p class="summary" id="all-summary"></p>
+
+        <div class="chart-card">
+          <div class="chart-head">
+            <h2 class="comp-h" style="margin:0">نمودار دقت تست تیم‌ها</h2>
+            <span class="summary" id="all-chart-meta" style="margin:0"></span>
+          </div>
+          <div class="chart-wrap" id="all-chart"></div>
+        </div>
+
+        <h2 class="comp-h">جدول نتایج همه تیم‌ها</h2>
+        <div class="sheet-wrap">
+          <table class="sheet-table" id="all-table" dir="rtl"></table>
+        </div>
+      </section>
+
           </main>
 
-    <script src="/app.js?v=6"></script>
+    <script src="/app.js?v=7"></script>
   </body>
 </html>

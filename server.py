@@ -3,6 +3,7 @@ from __future__ import annotations
 import base64
 import os
 import random
+import re
 import shutil
 import threading
 import uuid
@@ -55,6 +56,26 @@ train_state = {
     "metrics": None,
 }
 group_train_states: dict[str, dict] = {}
+run_all_state: dict = {
+    "running": False,
+    "done": False,
+    "error": None,
+    "arch": "resnet18_weak",
+    "epochs": 12,
+    "total": 0,
+    "completed": 0,
+    "current_group": None,
+    "message": "هنوز اجرایی شروع نشده.",
+    "results": [],
+    "skipped": [],
+}
+
+
+def _nat_key(group_id: str) -> tuple[str, int, str]:
+    m = re.match(r"^([^\d]*?)(\d+)$", group_id)
+    if m:
+        return (m.group(1), int(m.group(2)), group_id)
+    return (group_id, 0, group_id)
 
 app = FastAPI(title="دسته‌بند گروهی عکس — مسابقه خرید و فروش عکس")
 app.add_middleware(
@@ -467,6 +488,52 @@ def competition_group_dataset(group_id: str) -> dict:
             "برای آموزش، هر دسته حداقل ۱ عکس خریده‌شده لازم دارد."}
 
 
+def _evaluate_test_files(
+    model: ImageClassifier,
+    gid: str | None,
+    model_label: str,
+    files: list[Path],
+    epochs: int | None,
+    with_thumbs: bool = True,
+) -> dict:
+    results = model.predict_paths(files)
+    correct = 0
+    scored = 0
+    for path, row in zip(files, results):
+        # برچسب واقعی فقط وقتی هست که عکس تست داخل زیرپوشه دسته باشد
+        parent = path.parent.name
+        truth = None
+        if parent in model.class_names:
+            truth = model.class_names.index(parent)
+        elif parent.startswith("class_"):
+            try:
+                truth = int(parent.split("_", 1)[1])
+            except ValueError:
+                truth = None
+        row["number"] = parse_photo_number(path.name)
+        row["file"] = path.relative_to(TEST_DIR).as_posix()
+        row["truth"] = truth
+        if truth is not None and row.get("index", -1) >= 0:
+            scored += 1
+            if row["index"] == truth:
+                correct += 1
+        if with_thumbs:
+            try:
+                row["thumb"] = _thumb_data_url(Image.open(path).convert("RGB"))
+            except Exception:
+                row["thumb"] = ""
+    accuracy = (correct / scored) if scored else None
+    run = competition.record_test_run(gid, model_label, results, accuracy,
+                                      correct=correct, scored=scored, epochs=epochs)
+    counts: dict[str, int] = {name: 0 for name in model.class_names}
+    for row in results:
+        if row.get("index", -1) >= 0:
+            counts[row["label"]] = counts.get(row["label"], 0) + 1
+    return {"results": results, "counts": counts, "classes": model.class_names,
+            "model": model_label, "accuracy": accuracy,
+            "scored": scored, "correct": correct, "run": run}
+
+
 @app.post("/api/competition/test-folder")
 def competition_test_folder(group_id: str | None = Form(None),
                            epochs: int | None = Form(None)) -> dict:
@@ -489,41 +556,108 @@ def competition_test_folder(group_id: str | None = Form(None),
         model_label = "مدل سراسری"
         if not model.is_ready():
             raise HTTPException(400, "اول مدل سراسری را آموزش بده.")
-    results = model.predict_paths(files)
-    correct = 0
-    scored = 0
-    for path, row in zip(files, results):
-        # برچسب واقعی فقط وقتی هست که عکس تست داخل زیرپوشه دسته باشد
-        parent = path.parent.name
-        truth = None
-        if parent in model.class_names:
-            truth = model.class_names.index(parent)
-        elif parent.startswith("class_"):
-            try:
-                truth = int(parent.split("_", 1)[1])
-            except ValueError:
-                truth = None
-        row["number"] = parse_photo_number(path.name)
-        row["file"] = path.relative_to(TEST_DIR).as_posix()
-        row["truth"] = truth
-        if truth is not None and row.get("index", -1) >= 0:
-            scored += 1
-            if row["index"] == truth:
-                correct += 1
+    return _evaluate_test_files(model, gid, model_label, files, epochs, with_thumbs=True)
+
+
+@app.post("/api/competition/run-all")
+def competition_run_all(
+    arch: str = Form("resnet18_weak"),
+    epochs: int = Form(12),
+    batch_size: int = Form(8),
+    seed: int = Form(SEED),
+    prefix: str = Form(""),
+) -> dict:
+    if arch not in MODEL_ARCHS:
+        raise HTTPException(400, f"مدل نامعتبر: {arch}")
+    files = list_images(TEST_DIR)
+    if not files:
+        raise HTTPException(400, "پوشه test خالی است؛ عکس تست داخل آن بگذار.")
+    epochs = max(3, min(40, int(epochs)))
+    batch_size = max(2, min(16, int(batch_size)))
+    pfx = prefix.strip()
+
+    groups = sorted(
+        [g["id"] for g in competition.leaderboard() if not pfx or g["id"].startswith(pfx)],
+        key=_nat_key,
+    )
+    ready_items: list[tuple[str, list[int]]] = []
+    skipped: list[dict] = []
+    for gid in groups:
+        root = _group_dataset_dir(gid)
+        counts = [len(list_images(root / f"class_{i}")) if root.exists() else 0 for i in range(3)]
+        if all(c >= 1 for c in counts):
+            ready_items.append((gid, counts))
+        else:
+            skipped.append({"group_id": gid, "photos_total": sum(counts), "per_class": counts})
+    if not ready_items:
+        raise HTTPException(400, "هیچ تیم آماده‌ای (با حداقل ۱ عکس در هر ۳ دسته) پیدا نشد.")
+
+    with train_lock:
+        if run_all_state["running"]:
+            raise HTTPException(409, "اجرای تست همه تیم‌ها در حال انجام است.")
+        run_all_state.update({
+            "running": True,
+            "done": False,
+            "error": None,
+            "arch": arch,
+            "epochs": epochs,
+            "total": len(ready_items),
+            "completed": 0,
+            "current_group": ready_items[0][0],
+            "message": f"شروع تست {len(ready_items)} تیم با {MODEL_ARCHS[arch]['label']}...",
+            "results": [],
+            "skipped": skipped,
+        })
+
+    def work() -> None:
         try:
-            row["thumb"] = _thumb_data_url(Image.open(path).convert("RGB"))
-        except Exception:
-            row["thumb"] = ""
-    accuracy = (correct / scored) if scored else None
-    run = competition.record_test_run(gid, model_label, results, accuracy,
-                                      correct=correct, scored=scored, epochs=epochs)
-    counts: dict[str, int] = {name: 0 for name in model.class_names}
-    for row in results:
-        if row.get("index", -1) >= 0:
-            counts[row["label"]] = counts.get(row["label"], 0) + 1
-    return {"results": results, "counts": counts, "classes": model.class_names,
-            "model": model_label, "accuracy": accuracy,
-            "scored": scored, "correct": correct, "run": run}
+            arch_label = MODEL_ARCHS[arch]["label"]
+            for idx, (gid, counts) in enumerate(ready_items, start=1):
+                run_all_state["current_group"] = gid
+                run_all_state["message"] = f"در حال آموزش و تست تیم {idx} از {len(ready_items)}: {gid}"
+                dataset_root = _group_dataset_dir(gid)
+                group_classifier = ImageClassifier(_group_model_dir(gid))
+                group_classifier.class_names = classifier.class_names
+                with train_exec_lock:
+                    metrics = group_classifier.train(
+                        dataset_root,
+                        epochs=epochs,
+                        batch_size=batch_size,
+                        arch=arch,
+                        seed=seed,
+                    )
+                model_label = f"مدل گروه {gid} ({arch_label})"
+                ev = _evaluate_test_files(group_classifier, gid, model_label, files, epochs, with_thumbs=False)
+                run_all_state["results"].append({
+                    "group_id": gid,
+                    "photos_total": sum(counts),
+                    "per_class": counts,
+                    "arch": arch,
+                    "arch_label": arch_label,
+                    "epochs": epochs,
+                    "train_acc": float(metrics.get("accuracy") or 0.0),
+                    "train_loss": float(metrics.get("loss") or 0.0),
+                    "correct": ev["correct"],
+                    "scored": ev["scored"],
+                    "accuracy": ev["accuracy"],
+                })
+                run_all_state["completed"] = idx
+            run_all_state["current_group"] = None
+            run_all_state["done"] = True
+            run_all_state["message"] = f"تست همهٔ {len(ready_items)} تیم تمام شد."
+        except Exception as exc:
+            run_all_state["error"] = str(exc)
+            run_all_state["message"] = str(exc)
+        finally:
+            run_all_state["running"] = False
+
+    threading.Thread(target=work, daemon=True).start()
+    return run_all_state
+
+
+@app.get("/api/competition/run-all/status")
+def competition_run_all_status() -> dict:
+    return run_all_state
 
 
 @app.get("/api/competition/test-runs")

@@ -86,6 +86,7 @@ async function loadCompetition() {
   if (state.compGroups.length) showRunDataset(false);
   $("#buy-class").innerHTML = (data.classes || []).map((n, i) => `<option value="${i}">${escapeHtml(n)}</option>`).join("");
   renderLeaderboard();
+  loadAllRunChart();
   const photos = await api("/api/competition/photos");
   state.compPhotos = photos.photos || [];
   renderPhotos();
@@ -421,6 +422,146 @@ $("#run-btn").addEventListener("click", async () => {
     $("#run-photos-details").open = true;
     await loadCompetition();
     renderRunHistory();
+  } catch (ex) {
+    setProgress(0, ex.message);
+    alert(ex.message);
+  } finally {
+    btn.disabled = false;
+  }
+});
+
+// ---------------- تست همه تیم‌ها و نمودار ----------------
+function renderAllChart(rows, metaText = "") {
+  const el = $("#all-chart");
+  const meta = $("#all-chart-meta");
+  if (!el) return;
+  if (meta) meta.textContent = metaText;
+  if (!rows || !rows.length) {
+    el.innerHTML = `<p class="summary">هنوز نتیجهٔ تستی برای رسم نمودار ثبت نشده است.</p>`;
+    return;
+  }
+
+  const barW = 46;
+  const gap = 16;
+  const padL = 44;
+  const padR = 20;
+  const padT = 28;
+  const padB = 64;
+  const plotH = 220;
+  const width = Math.max(520, padL + padR + rows.length * (barW + gap));
+  const height = padT + plotH + padB;
+
+  const grid = [0, 25, 50, 75, 100].map((pct) => {
+    const y = padT + plotH - (pct / 100) * plotH;
+    return `<line x1="${padL}" y1="${y}" x2="${width - padR}" y2="${y}" stroke="var(--border)" stroke-dasharray="${pct === 0 ? "0" : "4 4"}" />
+      <text x="${padL - 8}" y="${y + 4}" text-anchor="end" font-size="11" fill="var(--dim)">${toFa(pct)}٪</text>`;
+  }).join("");
+
+  const bars = rows.map((r, idx) => {
+    const pct = r.accuracy == null ? 0 : Math.round(r.accuracy * 1000) / 10;
+    const h = Math.max(2, (pct / 100) * plotH);
+    const x = padL + idx * (barW + gap) + gap / 2;
+    const y = padT + plotH - h;
+    const color = pct >= 75 ? "var(--accent)" : pct >= 50 ? "var(--amber)" : "var(--red)";
+    const photosLabel = r.photos_total == null ? "" : `${toFa(r.photos_total)} عکس`;
+    const tip = `${r.group_id} | دقت: ${pct}% (${r.correct ?? "?"}/${r.scored ?? "?"}) | عکس‌ها: ${r.photos_total ?? "?"}`;
+    return `<g class="chart-bar">
+      <title>${escapeHtml(tip)}</title>
+      <rect x="${x}" y="${y}" width="${barW}" height="${h}" rx="6" fill="${color}" />
+      <text x="${x + barW / 2}" y="${y - 6}" text-anchor="middle" font-size="11" font-weight="700" fill="var(--text)">${toFa(Math.round(pct))}٪</text>
+      <text x="${x + barW / 2}" y="${padT + plotH + 16}" text-anchor="middle" font-size="11" font-weight="700" fill="var(--text)">${escapeHtml(r.group_id)}</text>
+      <text x="${x + barW / 2}" y="${padT + plotH + 32}" text-anchor="middle" font-size="10" fill="var(--dim)">${photosLabel}</text>
+    </g>`;
+  }).join("");
+
+  el.innerHTML = `<svg class="chart-svg" viewBox="0 0 ${width} ${height}" width="${width}" height="${height}" role="img" aria-label="نمودار دقت تست تیم‌ها">${grid}${bars}</svg>`;
+}
+
+function renderAllTable(rows) {
+  const tbl = $("#all-table");
+  if (!tbl) return;
+  tbl.innerHTML = `
+    <thead><tr><th>تیم</th><th>تعداد عکس</th><th>عکس هر دسته</th><th>مدل</th><th>دقت آموزش</th><th>درست / کل تست</th><th>دقت تست</th></tr></thead>
+    <tbody>${(rows || []).map((r) => {
+      const pct = r.accuracy == null ? "—" : `${toFa(Math.round(r.accuracy * 1000) / 10)}٪`;
+      const perCls = Array.isArray(r.per_class) ? r.per_class.map((c) => toFa(c)).join(" / ") : "—";
+      const trainAcc = r.train_acc == null ? "—" : `${toFa(Math.round(r.train_acc * 100))}٪`;
+      const score = r.scored ? `${toFa(r.correct || 0)} / ${toFa(r.scored)}` : "—";
+      return `<tr>
+        <td><b>${escapeHtml(r.group_id)}</b></td>
+        <td>${r.photos_total == null ? "—" : toFa(r.photos_total)}</td>
+        <td>${perCls}</td>
+        <td>${escapeHtml(r.arch_label || r.arch || "—")}</td>
+        <td>${trainAcc}</td>
+        <td>${score}</td>
+        <td><b>${pct}</b></td>
+      </tr>`;
+    }).join("") || `<tr><td colspan="7">هنوز تستی برای نمایش وجود ندارد.</td></tr>`}</tbody>`;
+}
+
+async function loadAllRunChart() {
+  try {
+    const st = await api("/api/competition/run-all/status");
+    if (st && (st.results || []).length) {
+      renderAllChart(st.results, `${toFa(st.results.length)} تیم تست‌شده (${escapeHtml(st.arch || "")})`);
+      renderAllTable(st.results);
+      if (st.message) $("#all-log").textContent = st.message;
+      return;
+    }
+  } catch (_) {}
+  const fallback = (state.compGroups || [])
+    .filter((g) => g.best_accuracy != null)
+    .map((g) => ({
+      group_id: g.id,
+      photos_total: g.holdings_count,
+      accuracy: g.best_accuracy,
+      arch_label: "آخرین تست ثبت‌شده",
+    }));
+  renderAllChart(fallback, fallback.length ? `${toFa(fallback.length)} تیم دارای سابقهٔ تست` : "");
+  renderAllTable(fallback);
+}
+
+$("#all-epochs").addEventListener("input", (e) => { $("#all-epochs-val").textContent = toFa(e.target.value); });
+
+$("#run-all-btn").addEventListener("click", async () => {
+  const btn = $("#run-all-btn");
+  btn.disabled = true;
+  $("#all-summary").textContent = "";
+  const setProgress = (pct, msg) => {
+    $("#all-progress").style.width = `${Math.max(0, Math.min(100, pct))}%`;
+    $("#all-log").textContent = msg;
+  };
+  try {
+    const body = new FormData();
+    body.append("arch", $("#all-arch").value);
+    body.append("epochs", $("#all-epochs").value);
+    body.append("batch_size", "8");
+    body.append("prefix", $("#all-prefix").value.trim());
+    let st = await api("/api/competition/run-all", { method: "POST", body });
+    setProgress(5, st.message || "شروع شد...");
+    for (let i = 0; i < 1800; i++) {
+      await new Promise((r) => setTimeout(r, 1500));
+      st = await api("/api/competition/run-all/status");
+      const pct = st.total ? (st.completed / st.total) * 100 : 5;
+      setProgress(pct, st.message || "");
+      if ((st.results || []).length) {
+        renderAllChart(st.results, `${toFa(st.completed)} از ${toFa(st.total)} تیم`);
+        renderAllTable(st.results);
+      }
+      if (!st.running) break;
+    }
+    if (!st || st.error) throw new Error(st?.error || "اجرای تست همه تیم‌ها کامل نشد.");
+    setProgress(100, st.message || "تمام شد.");
+    const skippedCount = (st.skipped || []).length;
+    const avgAcc = (st.results || []).length
+      ? Math.round((st.results.reduce((s, r) => s + (r.accuracy || 0), 0) / st.results.length) * 1000) / 10
+      : 0;
+    $("#all-summary").textContent =
+      `${toFa((st.results || []).length)} تیم با موفقیت تست شد · میانگین دقت: ${toFa(avgAcc)}٪` +
+      (skippedCount ? ` · ${toFa(skippedCount)} تیم بدون عکس کافی رد شدند.` : "");
+    await loadCompetition();
+    renderAllChart(st.results || [], `${toFa((st.results || []).length)} تیم تست‌شده`);
+    renderAllTable(st.results || []);
   } catch (ex) {
     setProgress(0, ex.message);
     alert(ex.message);
