@@ -140,20 +140,17 @@ function renderLeaderboard() {
 function renderPhotos() {
   const q = (state.photoSearch || "").trim();
   const clsFilter = $("#photo-class-filter")?.value ?? "";
-  const poolFilter = $("#photo-pool-filter")?.value ?? "";
   const viewMode = $("#photo-view-mode")?.value || "grid";
   const classes = state.comp?.classes || ["دسته ۱", "دسته ۲", "دسته ۳"];
   const items = state.compPhotos.filter((p) => {
     if (q && !String(p.number).includes(q)) return false;
     if (clsFilter !== "" && String(p.class_index) !== clsFilter) return false;
-    if (poolFilter && p.pool_tag !== poolFilter) return false;
     return true;
   });
-  const poolLabel = (tag) => (tag === "pool1" ? "دسته ۱" : tag === "pool2" ? "دسته ۲" : "فقط سفارشی");
 
   if ($("#photos-summary")) {
     $("#photos-summary").textContent =
-      `نمایش ${toFa(items.length)} از ${toFa(state.compPhotos.length)} عکس واقعی (برای خرید سفارشی از شمارهٔ روی کارت استفاده کنید)`;
+      `نمایش ${toFa(items.length)} از ${toFa(state.compPhotos.length)} عکس واقعی (همهٔ این ۱۲۰ عکس با خرید سفارشی قابل انتخاب هستند)`;
   }
 
   const grid = $("#photos-grid");
@@ -167,22 +164,21 @@ function renderPhotos() {
       const boughtTxt = (p.purchase_count || 0) > 0 ? ` · خرید: ${toFa(p.purchase_count)}` : "";
       return `<div class="album-item">
         <img src="/api/competition/photos/${p.number}/image" alt="#${p.number}" loading="lazy" />
-        <div class="testset-cap"><b>#${toFa(p.number)}</b> · ${escapeHtml(clsName)}<br/>${poolLabel(p.pool_tag)}${boughtTxt}</div>
+        <div class="testset-cap"><b>#${toFa(p.number)}</b> · ${escapeHtml(clsName)}${boughtTxt}</div>
       </div>`;
     }).join("") || `<p class="summary">عکسی با این فیلتر پیدا نشد.</p>`;
   }
 
   if (viewMode === "table" || !grid) {
     $("#photo-table").innerHTML = `
-      <thead><tr><th>شماره</th><th>عکس</th><th>نام دسته</th><th>قیمت سفارشی</th><th>تعداد خرید</th><th>مخزن</th></tr></thead>
+      <thead><tr><th>شماره</th><th>عکس</th><th>نام دسته</th><th>قیمت سفارشی</th><th>تعداد خرید</th></tr></thead>
       <tbody>${items.map((p) => `<tr>
         <td>${toFa(p.number)}</td>
         <td><img src="/api/competition/photos/${p.number}/image" alt="" loading="lazy" style="width:56px;height:56px;object-fit:cover;border-radius:10px" /></td>
         <td>${escapeHtml(classes[p.class_index] || `دسته ${p.class_index + 1}`)}</td>
         <td>${toFa(Math.round(p.custom_price ?? p.price))}</td>
         <td>${toFa(p.purchase_count || 0)}</td>
-        <td>${poolLabel(p.pool_tag)}</td>
-      </tr>`).join("") || `<tr><td colspan="6">عکسی در all-photo نیست.</td></tr>`}</tbody>`;
+      </tr>`).join("") || `<tr><td colspan="5">عکسی در all-photo نیست.</td></tr>`}</tbody>`;
   }
 }
 
@@ -514,7 +510,6 @@ $("#leader-table").addEventListener("click", (e) => {
 });
 $("#photo-search").addEventListener("input", (e) => { state.photoSearch = e.target.value; renderPhotos(); });
 if ($("#photo-class-filter")) $("#photo-class-filter").addEventListener("change", renderPhotos);
-if ($("#photo-pool-filter")) $("#photo-pool-filter").addEventListener("change", renderPhotos);
 if ($("#photo-view-mode")) $("#photo-view-mode").addEventListener("change", renderPhotos);
 $("#leader-search").addEventListener("input", (e) => { state.leaderSearch = e.target.value; renderLeaderboard(); });
 $("#bought-search").addEventListener("input", (e) => { state.boughtSearch = e.target.value; renderBoughtPhotos(); });
