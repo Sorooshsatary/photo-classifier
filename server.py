@@ -21,6 +21,7 @@ from accounts import USER_RE, load_users
 from architectures import get_registry
 from model_engine import SEED, SUPPORTED_EXTS, ImageClassifier, list_images
 from competition import ALL_PHOTO, GROUP_DATASET, TEST_DIR, TEST_HARD_DIR, parse_numbers, parse_photo_number
+from photo_pools import fake_photo_file
 
 ROOT = Path(__file__).resolve().parent
 DATASET = ROOT / "dataset"
@@ -371,11 +372,17 @@ def competition_delete_group(group_id: str) -> dict:
 @app.post("/api/competition/settings")
 def competition_settings(starting_capital: float | None = Form(None),
                          default_photo_price: float | None = Form(None),
+                         custom_photo_price: float | None = Form(None),
+                         pool1_price: float | None = Form(None),
+                         pool2_price: float | None = Form(None),
                          test_photo_price: float | None = Form(None),
                          sellback_rate: float | None = Form(None)) -> dict:
     try:
         return competition.set_settings(starting_capital=starting_capital,
                                         default_photo_price=default_photo_price,
+                                        custom_photo_price=custom_photo_price,
+                                        pool1_price=pool1_price,
+                                        pool2_price=pool2_price,
                                         test_photo_price=test_photo_price,
                                         sellback_rate=sellback_rate)
     except ValueError as exc:
@@ -386,6 +393,32 @@ def competition_settings(starting_capital: float | None = Form(None),
 def competition_set_price(number: int, price: float = Form(...)) -> dict:
     try:
         return competition.set_photo_price(number, price)
+    except ValueError as exc:
+        raise HTTPException(400, str(exc))
+
+
+@app.get("/api/competition/pools")
+def competition_pools(group_id: str | None = None) -> dict:
+    try:
+        return competition.group_pool_status(group_id)
+    except ValueError as exc:
+        raise HTTPException(400, str(exc))
+
+
+@app.get("/api/competition/fake-photos/{filename}")
+def competition_fake_photo_image(filename: str):
+    path = fake_photo_file(filename)
+    if not path:
+        raise HTTPException(404, "عکس پیدا نشد.")
+    return FileResponse(path)
+
+
+@app.post("/api/competition/buy-random")
+def competition_buy_random(group_id: str = Form(...), pool_id: str = Form(...),
+                           count: int = Form(1),
+                           price: float | None = Form(None)) -> dict:
+    try:
+        return competition.buy_random_from_pool(group_id, pool_id, count=count, price_override=price)
     except ValueError as exc:
         raise HTTPException(400, str(exc))
 

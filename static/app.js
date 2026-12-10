@@ -79,7 +79,9 @@ async function loadCompetition() {
   state.comp = data;
   renderArchSelects(data.archs);
   $("#set-capital").value = data.settings.starting_capital;
-  $("#set-price").value = data.settings.default_photo_price;
+  if ($("#set-pool1-price")) $("#set-pool1-price").value = data.settings.pool1_price ?? 30;
+  if ($("#set-pool2-price")) $("#set-pool2-price").value = data.settings.pool2_price ?? 40;
+  $("#set-price").value = data.settings.custom_photo_price ?? data.settings.default_photo_price ?? 60;
   if ($("#set-test-price")) $("#set-test-price").value = data.settings.test_photo_price ?? 100;
   $("#set-sellback").value = data.settings.sellback_rate;
   const groups = await api("/api/competition/groups");
@@ -100,7 +102,9 @@ async function loadCompetition() {
   if (state.compGroups.length) {
     showRunDataset(false);
     loadBoughtTestPhotos();
+    refreshBuyPoolInfo();
   }
+  syncBuyModeUI();
   $("#buy-class").innerHTML = (data.classes || []).map((n, i) => `<option value="${i}">${escapeHtml(n)}</option>`).join("");
   renderLeaderboard();
   loadAllRunChart();
@@ -129,15 +133,17 @@ function renderLeaderboard() {
 function renderPhotos() {
   const q = (state.photoSearch || "").trim();
   const items = state.compPhotos.filter((p) => !q || String(p.number).includes(q));
+  const poolLabel = (tag) => (tag === "pool1" ? "دسته ۱" : tag === "pool2" ? "دسته ۲" : "فقط سفارشی");
   $("#photo-table").innerHTML = `
-    <thead><tr><th>شماره</th><th>عکس</th><th>قیمت</th><th>تعداد خرید</th><th>دسته</th></tr></thead>
+    <thead><tr><th>شماره</th><th>عکس</th><th>قیمت سفارشی</th><th>تعداد خرید</th><th>دسته حیوان</th><th>مخزن</th></tr></thead>
     <tbody>${items.map((p) => `<tr>
       <td>${toFa(p.number)}</td>
       <td><img src="/api/competition/photos/${p.number}/image" alt="" style="width:56px;height:56px;object-fit:cover;border-radius:10px" /></td>
-      <td>${toFa(Math.round(p.price))}</td>
+      <td>${toFa(Math.round(p.custom_price ?? p.price))}</td>
       <td>${toFa(p.purchase_count || 0)}</td>
       <td>${toFa(p.class_index + 1)}</td>
-    </tr>`).join("") || `<tr><td colspan="5">عکسی در all-photo نیست.</td></tr>`}</tbody>`;
+      <td>${poolLabel(p.pool_tag)}</td>
+    </tr>`).join("") || `<tr><td colspan="6">عکسی در all-photo نیست.</td></tr>`}</tbody>`;
 }
 
 function renderBoughtPhotos() {
@@ -231,17 +237,23 @@ if ($("#buy-test-btn")) {
 
 function renderLedger(items) {
   const typeBadge = (t) => {
-    if (t.type === "buy") return `<span class="badge free">خرید</span>`;
+    if (t.type === "buy") return `<span class="badge free">خرید سفارشی</span>`;
+    if (t.type === "buy_pool1") return `<span class="badge free">دسته ۱ (واقعی)</span>`;
+    if (t.type === "buy_pool2") return `<span class="badge free">دسته ۲ (واقعی)</span>`;
+    if (t.type === "buy_pool1_fake") return `<span class="badge sold">دسته ۱ (کفتار/فیک)</span>`;
+    if (t.type === "buy_pool2_fake") return `<span class="badge sold">دسته ۲ (کفتار/فیک)</span>`;
     if (t.type === "buy_test") return `<span class="badge">خرید عکس تست</span>`;
     return `<span class="badge sold">فروش به بانک</span>`;
   };
   $("#ledger-table").innerHTML = `
-    <thead><tr><th>گروه</th><th>شماره عکس</th><th>نوع</th><th>قیمت</th><th>موجودی بعد</th><th>تاریخ</th></tr></thead>
+    <thead><tr><th>گروه</th><th>شماره / جایگاه</th><th>نوع</th><th>قیمت</th><th>موجودی بعد</th><th>توضیحات</th><th>تاریخ</th></tr></thead>
     <tbody>${items.map((t) => `<tr>
       <td>${escapeHtml(t.group_id)}</td><td>${toFa(t.photo_number)}</td>
       <td>${typeBadge(t)}</td><td>${toFa(Math.round(t.price))}</td>
-      <td>${toFa(Math.round(t.balance_after))}</td><td>${fmtLocal(t.created_at)}</td>
-    </tr>`).join("") || `<tr><td colspan="6">هنوز خریدی ثبت نشده.</td></tr>`}</tbody>`;
+      <td>${toFa(Math.round(t.balance_after))}</td>
+      <td>${escapeHtml(t.note || "—")}</td>
+      <td>${fmtLocal(t.created_at)}</td>
+    </tr>`).join("") || `<tr><td colspan="7">هنوز خریدی ثبت نشده.</td></tr>`}</tbody>`;
 }
 
 async function showGroupDetail() {
@@ -281,10 +293,94 @@ function numbersClass(text) {
   return cls.every((c) => c === cls[0]) ? cls[0] : null;
 }
 
+function syncBuyModeUI() {
+  const mode = $("#buy-mode")?.value || "pool1";
+  const isCustom = mode === "custom";
+  if ($("#buy-random-fields")) $("#buy-random-fields").hidden = isCustom;
+  if ($("#buy-custom-fields")) $("#buy-custom-fields").hidden = !isCustom;
+  updatePoolInfoText();
+}
+
+function updatePoolInfoText() {
+  const el = $("#buy-pool-info");
+  const mode = $("#buy-mode")?.value || "pool1";
+  if (!el || mode === "custom") return;
+  const pool = state.poolStatus?.pools?.[mode];
+  if (!pool) {
+    el.textContent = "در حال بارگذاری وضعیت دسته...";
+    return;
+  }
+  const count = Math.max(1, parseInt($("#buy-count")?.value || "1", 10) || 1);
+  const override = $("#buy-random-price")?.value;
+  const unitPrice = override ? Number(override) : Number(pool.price);
+  const total = Math.round(unitPrice * count);
+  el.textContent =
+    `${pool.label} · باقیمانده برای این گروه: ${toFa(pool.remaining)} از ${toFa(pool.total_slots)} عکس` +
+    ` · قیمت هر عکس: ${toFa(Math.round(unitPrice))} · مجموع ${toFa(count)} عکس: ${toFa(total)}`;
+}
+
+async function refreshBuyPoolInfo() {
+  const gid = $("#buy-group")?.value;
+  if (!gid) return;
+  try {
+    const data = await api(`/api/competition/pools?group_id=${encodeURIComponent(gid)}`);
+    state.poolStatus = data;
+    if ($("#buy-mode")) {
+      const p1 = data.pools?.pool1?.price ?? 30;
+      const p2 = data.pools?.pool2?.price ?? 40;
+      const pc = data.custom_price ?? 60;
+      const opts = $("#buy-mode").options;
+      if (opts[0]) opts[0].textContent = `دسته ۱ — خرید تصادفی (۴۰ عکس · ۴۰٪ کفتار/فیک · قیمت ${toFa(Math.round(p1))})`;
+      if (opts[1]) opts[1].textContent = `دسته ۲ — خرید تصادفی (۸۰ عکس · ۲۰٪ کفتار/فیک · قیمت ${toFa(Math.round(p2))})`;
+      if (opts[2]) opts[2].textContent = `خرید سفارشی از بین ۱۲۰ عکس واقعی (۰٪ فیک · قیمت ${toFa(Math.round(pc))})`;
+    }
+    updatePoolInfoText();
+  } catch (_) {}
+}
+
+async function doRandomPoolBuy() {
+  const err = $("#buy-error");
+  err.hidden = true;
+  $("#buy-msg").textContent = "";
+  if ($("#buy-draw-results")) $("#buy-draw-results").innerHTML = "";
+  const mode = $("#buy-mode")?.value || "pool1";
+  const count = Math.max(1, parseInt($("#buy-count")?.value || "1", 10) || 1);
+  const body = new FormData();
+  body.append("group_id", $("#buy-group").value);
+  body.append("pool_id", mode);
+  body.append("count", String(count));
+  if ($("#buy-random-price")?.value) body.append("price", $("#buy-random-price").value);
+  try {
+    const data = await api("/api/competition/buy-random", { method: "POST", body });
+    const classes = state.comp?.classes || ["روباه", "راکون", "پاندای قرمز"];
+    $("#buy-msg").textContent =
+      `${data.pool_label} · ${toFa(data.real_count)} عکس واقعی وارد آموزش شد، ` +
+      `${toFa(data.fake_count)} کفتار (فیک) کنار گذاشته شد · ` +
+      `مجموع ${toFa(Math.round(data.total))} · موجودی بعد ${toFa(Math.round(data.cash_after))}`;
+    if ($("#buy-draw-results")) {
+      $("#buy-draw-results").innerHTML = (data.drawn || []).map((item) => {
+        const cap = item.is_fake
+          ? `جایگاه ${toFa(item.slot)} · کفتار (فیک — بدون آموزش ❌)`
+          : `جایگاه ${toFa(item.slot)} · عکس #${toFa(item.photo_number)} (${escapeHtml(classes[item.class_index] || "")}) ✅`;
+        return `<div class="album-item">
+          <img src="${escapeHtml(item.image_url)}" alt="" />
+          <div class="testset-cap">${cap}</div>
+        </div>`;
+      }).join("");
+    }
+    await loadCompetition();
+    await showGroupDetail();
+  } catch (ex) {
+    err.hidden = false;
+    err.textContent = ex.message;
+  }
+}
+
 async function doBuyOrSell(kind) {
   const err = $("#buy-error");
   err.hidden = true;
   $("#buy-msg").textContent = "";
+  if ($("#buy-draw-results")) $("#buy-draw-results").innerHTML = "";
   const body = new FormData();
   body.append("group_id", $("#buy-group").value);
   body.append("numbers", $("#buy-numbers").value);
@@ -295,7 +391,7 @@ async function doBuyOrSell(kind) {
   try {
     const data = await api(kind === "buy" ? "/api/competition/buy" : "/api/competition/sell", { method: "POST", body });
     $("#buy-msg").textContent = kind === "buy"
-      ? `${toFa(data.bought.length)} عکس خریده شد · مجموع ${toFa(Math.round(data.total))} · موجودی بعد ${toFa(Math.round(data.cash_after))}`
+      ? `${toFa(data.bought.length)} عکس سفارشی خریده شد · مجموع ${toFa(Math.round(data.total))} · موجودی بعد ${toFa(Math.round(data.cash_after))}`
       : `${toFa(data.sold.length)} عکس فروخته شد · مجموع ${toFa(Math.round(data.total))} · موجودی بعد ${toFa(Math.round(data.cash_after))}`;
     await loadCompetition();
     await showGroupDetail();
@@ -308,6 +404,9 @@ async function doBuyOrSell(kind) {
 $("#save-settings").addEventListener("click", async () => {
   const body = new FormData();
   body.append("starting_capital", $("#set-capital").value);
+  if ($("#set-pool1-price")) body.append("pool1_price", $("#set-pool1-price").value);
+  if ($("#set-pool2-price")) body.append("pool2_price", $("#set-pool2-price").value);
+  body.append("custom_photo_price", $("#set-price").value);
   body.append("default_photo_price", $("#set-price").value);
   if ($("#set-test-price")) body.append("test_photo_price", $("#set-test-price").value);
   body.append("sellback_rate", $("#set-sellback").value);
@@ -318,6 +417,11 @@ $("#save-settings").addEventListener("click", async () => {
   } catch (ex) { alert(ex.message); }
 });
 $("#rescan-btn").addEventListener("click", async () => { await api("/api/competition/rescan", { method: "POST" }); await loadCompetition(); });
+if ($("#buy-mode")) $("#buy-mode").addEventListener("change", syncBuyModeUI);
+if ($("#buy-group")) $("#buy-group").addEventListener("change", refreshBuyPoolInfo);
+if ($("#buy-count")) $("#buy-count").addEventListener("input", updatePoolInfoText);
+if ($("#buy-random-price")) $("#buy-random-price").addEventListener("input", updatePoolInfoText);
+if ($("#buy-random-btn")) $("#buy-random-btn").addEventListener("click", doRandomPoolBuy);
 $("#buy-btn").addEventListener("click", () => doBuyOrSell("buy"));
 $("#sell-btn").addEventListener("click", () => doBuyOrSell("sell"));
 $("#buy-numbers").addEventListener("input", (e) => {

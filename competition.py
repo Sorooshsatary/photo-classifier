@@ -18,6 +18,7 @@ from __future__ import annotations
 
 import contextlib
 import json
+import random
 import re
 import shutil
 import sqlite3
@@ -26,6 +27,7 @@ from datetime import datetime, timezone
 from pathlib import Path
 
 from model_engine import SUPPORTED_EXTS, list_images
+from photo_pools import POOLS, fake_photo_file, get_pool_spec, photo_pool_tag
 
 ROOT = Path(__file__).resolve().parent
 DATA_DIR = ROOT / "data"
@@ -41,7 +43,10 @@ GROUP_ID_RE = re.compile(r"^[A-Za-z0-9][A-Za-z0-9_-]{0,63}$")
 
 DEFAULT_SETTINGS = {
     "starting_capital": "1000",
-    "default_photo_price": "100",
+    "default_photo_price": "60",
+    "custom_photo_price": "60",
+    "pool1_price": "30",
+    "pool2_price": "40",
     "test_photo_price": "100",
     "sellback_rate": "0.8",
 }
@@ -148,6 +153,17 @@ def init_db() -> None:
                 bought_price REAL NOT NULL,
                 bought_at TEXT NOT NULL,
                 UNIQUE(group_id, file));
+            CREATE TABLE IF NOT EXISTS pool_draws (
+                id INTEGER PRIMARY KEY AUTOINCREMENT,
+                group_id TEXT NOT NULL,
+                pool_id TEXT NOT NULL,
+                slot INTEGER NOT NULL,
+                is_fake INTEGER NOT NULL DEFAULT 0,
+                photo_number INTEGER,
+                fake_file TEXT,
+                bought_price REAL NOT NULL,
+                drawn_at TEXT NOT NULL,
+                UNIQUE(group_id, pool_id, slot));
             CREATE TABLE IF NOT EXISTS deleted_groups (
                 id TEXT PRIMARY KEY, deleted_at TEXT NOT NULL);
             """
@@ -196,6 +212,9 @@ def get_settings() -> dict:
     return {
         "starting_capital": float(out["starting_capital"]),
         "default_photo_price": float(out["default_photo_price"]),
+        "custom_photo_price": float(out["custom_photo_price"]),
+        "pool1_price": float(out["pool1_price"]),
+        "pool2_price": float(out["pool2_price"]),
         "test_photo_price": float(out["test_photo_price"]),
         "sellback_rate": float(out["sellback_rate"]),
     }
@@ -203,13 +222,21 @@ def get_settings() -> dict:
 
 def set_settings(**kwargs) -> dict:
     init_db()
-    allowed = {"starting_capital", "default_photo_price", "test_photo_price", "sellback_rate"}
+    allowed = {
+        "starting_capital",
+        "default_photo_price",
+        "custom_photo_price",
+        "pool1_price",
+        "pool2_price",
+        "test_photo_price",
+        "sellback_rate",
+    }
     parsed: dict[str, str] = {}
     for key, value in kwargs.items():
         if key not in allowed or value is None:
             continue
         num = float(value)
-        if key in ("starting_capital", "default_photo_price", "test_photo_price") and num < 0:
+        if key != "sellback_rate" and num < 0:
             raise ValueError("مقدار نمی‌تواند منفی باشد.")
         if key == "sellback_rate" and not (0.0 <= num <= 1.0):
             raise ValueError("نرخ فروش برگشتی باید بین ۰ تا ۱ باشد.")
@@ -355,6 +382,7 @@ def delete_group(group_id: str) -> dict:
                 f"این تیم هنوز {owned} عکس دارد؛ اول عکس‌هایش را به بانک پس بده.")
         conn.execute("DELETE FROM holdings WHERE group_id=?", (gid,))
         conn.execute("DELETE FROM bought_test_photos WHERE group_id=?", (gid,))
+        conn.execute("DELETE FROM pool_draws WHERE group_id=?", (gid,))
         conn.execute(
             "DELETE FROM test_run_items WHERE run_id IN "
             "(SELECT id FROM test_runs WHERE group_id=?)", (gid,))
@@ -645,13 +673,20 @@ def rescan_photos() -> dict:
 def list_photos(status: str | None = None) -> list[dict]:
     """همه عکس‌ها با تعداد خریدشان (چند نسخه الان دست تیم‌هاست)."""
     init_db()
+    settings = get_settings()
     with _connect() as conn:
         rows = conn.execute(
             "SELECT p.*, COALESCE((SELECT COUNT(*) FROM holdings h "
             "WHERE h.photo_number = p.number), 0) AS purchase_count "
             "FROM photos p ORDER BY p.number"
         ).fetchall()
-    return [dict(r) for r in rows]
+    out = []
+    for r in rows:
+        item = dict(r)
+        item["custom_price"] = settings["custom_photo_price"]
+        item["pool_tag"] = photo_pool_tag(int(item["number"]))
+        out.append(item)
+    return out
 
 
 def list_all_holdings() -> list[dict]:
@@ -697,11 +732,11 @@ def set_photo_price(number: int, price: float) -> dict:
 
 def buy_photos(group_id: str, numbers_text: str, class_index: int = 0,
                price_override: float | None = None) -> dict:
-    """خرید چند عکس در یک تراکنش اتمی (دیتابیس + فایل)؛ در صورت خطا برمی‌گردد.
+    """خرید سفارشی چند عکس واقعی (۱ تا ۱۲۰) در یک تراکنش اتمی (دیتابیس + فایل).
 
     هر عکس را هر تیم می‌تواند بخرد، حتی اگر تیم دیگری هم خریده باشد؛
     هر خرید یک ردیف دارایی و یک فایل جداگانه با شناسه خرید می‌سازد.
-    برای عکس‌های شماره‌دار ۱ تا ۱۲۰ دسته واقعی از شماره عکس گرفته می‌شود.
+    قیمت پیش‌فرض خرید سفارشی برابر custom_photo_price (۶۰) است.
     """
     gid = validate_group_id(group_id)
     if class_index not in (0, 1, 2):
@@ -710,6 +745,7 @@ def buy_photos(group_id: str, numbers_text: str, class_index: int = 0,
     if not numbers:
         raise ValueError("هیچ شماره عکسی ندادی.")
     init_db()
+    settings = get_settings()
     copied_paths: list[Path] = []
     with _lock:
         try:
@@ -725,7 +761,7 @@ def buy_photos(group_id: str, numbers_text: str, class_index: int = 0,
                     source = ALL_PHOTO / row["rel_path"]
                     if not source.is_file():
                         raise ValueError(f"فایل عکس شماره {number} پیدا نشد.")
-                    price = float(price_override) if price_override is not None else float(row["price"])
+                    price = float(price_override) if price_override is not None else settings["custom_photo_price"]
                     if price < 0:
                         raise ValueError("قیمت نمی‌تواند منفی باشد.")
                     canonical_cls = class_for_number(number)
@@ -749,8 +785,8 @@ def buy_photos(group_id: str, numbers_text: str, class_index: int = 0,
                     )
                     conn.execute(
                         "INSERT INTO transactions(group_id, photo_number, type, price, "
-                        "balance_after, created_at) VALUES(?, ?, 'buy', ?, ?, ?)",
-                        (group["id"], photo["number"], price, cash, _now()),
+                        "balance_after, note, created_at) VALUES(?, ?, 'buy', ?, ?, ?, ?)",
+                        (group["id"], photo["number"], price, cash, "خرید سفارشی", _now()),
                     )
                     _copy_holding_to_datasets(
                         group["id"], photo["number"], holding_id, source, effective_cls, copied_paths
@@ -758,6 +794,204 @@ def buy_photos(group_id: str, numbers_text: str, class_index: int = 0,
                     bought.append({**photo, "price_paid": price, "class_index": effective_cls})
                 return {"group": group["id"], "bought": bought, "total": total,
                         "cash_after": cash}
+        except Exception:
+            _unlink_paths(copied_paths)
+            raise
+
+
+def group_pool_status(group_id: str | None = None) -> dict:
+    """وضعیت دسته‌های خرید تصادفی (دسته ۱ و دسته ۲) و آمار قرعه‌کشی تیم."""
+    init_db()
+    settings = get_settings()
+    gid = validate_group_id(group_id) if group_id else None
+    draws_by_pool: dict[str, list[dict]] = {pid: [] for pid in POOLS}
+    if gid:
+        with _connect() as conn:
+            _group_row(conn, gid)
+            rows = conn.execute(
+                "SELECT * FROM pool_draws WHERE group_id=? ORDER BY id DESC",
+                (gid,),
+            ).fetchall()
+        for r in rows:
+            draws_by_pool.setdefault(r["pool_id"], []).append(dict(r))
+
+    pools_out = {}
+    for pid, spec in POOLS.items():
+        draws = draws_by_pool.get(pid, [])
+        fake_drawn = sum(1 for d in draws if int(d["is_fake"]))
+        real_drawn = len(draws) - fake_drawn
+        pools_out[pid] = {
+            "pool_id": pid,
+            "label": spec.label,
+            "price": settings[spec.price_key],
+            "total_slots": spec.total_slots,
+            "fake_count": spec.fake_count,
+            "fake_percent": spec.fake_percent,
+            "drawn_count": len(draws),
+            "remaining": spec.total_slots - len(draws),
+            "real_drawn": real_drawn,
+            "fake_drawn": fake_drawn,
+        }
+    return {
+        "group": gid,
+        "custom_price": settings["custom_photo_price"],
+        "pools": pools_out,
+    }
+
+
+def buy_random_from_pool(
+    group_id: str,
+    pool_id: str,
+    count: int = 1,
+    price_override: float | None = None,
+    rng: random.Random | None = None,
+) -> dict:
+    """خرید تصادفی از دسته ۱ (۴۰٪ کفتار، قیمت ۳۰) یا دسته ۲ (۲۰٪ کفتار، قیمت ۴۰).
+
+    اگر عکس واقعی باشد وارد دارایی و دیتاست آموزشی گروه می‌شود؛
+    اگر کفتار (فیک) دربیاید، پول کم می‌شود و در دفتر ثبت می‌شود ولی وارد آموزش نمی‌شود.
+    """
+    gid = validate_group_id(group_id)
+    spec = get_pool_spec(pool_id)
+    count = int(count)
+    if count < 1:
+        raise ValueError("تعداد عکس باید حداقل ۱ باشد.")
+    init_db()
+    settings = get_settings()
+    unit_price = float(price_override) if price_override is not None else settings[spec.price_key]
+    if unit_price < 0:
+        raise ValueError("قیمت نمی‌تواند منفی باشد.")
+
+    copied_paths: list[Path] = []
+    with _lock:
+        try:
+            with _connect() as conn:
+                group = _group_row(conn, gid)
+                drawn_slots = {
+                    int(r["slot"])
+                    for r in conn.execute(
+                        "SELECT slot FROM pool_draws WHERE group_id=? AND pool_id=?",
+                        (gid, spec.pool_id),
+                    ).fetchall()
+                }
+                available = [s for s in spec.slots if s.slot not in drawn_slots]
+                if len(available) < count:
+                    raise ValueError(
+                        f"در {spec.label} برای این گروه فقط {len(available)} عکس باقی مانده است."
+                    )
+                total = unit_price * count
+                cash = float(group["cash"])
+                if cash < total:
+                    raise ValueError(
+                        f"موجودی گروه {cash:.0f} است ولی مجموع خرید {total:.0f} است."
+                    )
+
+                chosen = (rng or random).sample(available, count)
+                plan = []
+                for slot_item in chosen:
+                    if slot_item.is_fake:
+                        fake_path = fake_photo_file(slot_item.fake_file or "")
+                        if fake_path is None:
+                            raise ValueError(f"فایل کفتار ({slot_item.fake_file}) پیدا نشد.")
+                        plan.append((slot_item, fake_path, None))
+                    else:
+                        row = conn.execute(
+                            "SELECT * FROM photos WHERE number=?",
+                            (slot_item.photo_number,),
+                        ).fetchone()
+                        if row is None:
+                            raise ValueError(f"عکس شماره {slot_item.photo_number} در all-photo نیست.")
+                        source = ALL_PHOTO / row["rel_path"]
+                        if not source.is_file():
+                            raise ValueError(f"فایل عکس شماره {slot_item.photo_number} پیدا نشد.")
+                        plan.append((slot_item, source, dict(row)))
+
+                drawn_results: list[dict] = []
+                real_count = 0
+                fake_count = 0
+                now = _now()
+                for slot_item, source, photo_row in plan:
+                    cash -= unit_price
+                    conn.execute("UPDATE groups SET cash=? WHERE id=?", (cash, group["id"]))
+                    conn.execute(
+                        "INSERT INTO pool_draws(group_id, pool_id, slot, is_fake, "
+                        "photo_number, fake_file, bought_price, drawn_at) "
+                        "VALUES(?, ?, ?, ?, ?, ?, ?, ?)",
+                        (
+                            group["id"],
+                            spec.pool_id,
+                            slot_item.slot,
+                            1 if slot_item.is_fake else 0,
+                            slot_item.photo_number,
+                            slot_item.fake_file,
+                            unit_price,
+                            now,
+                        ),
+                    )
+                    if slot_item.is_fake:
+                        fake_count += 1
+                        tx_type = f"buy_{spec.pool_id}_fake"
+                        note = f"{spec.label} · جایگاه {slot_item.slot} · کفتار (فیک - بدون آموزش)"
+                        conn.execute(
+                            "INSERT INTO transactions(group_id, photo_number, type, price, "
+                            "balance_after, note, created_at) VALUES(?, ?, ?, ?, ?, ?, ?)",
+                            (group["id"], slot_item.slot, tx_type, unit_price, cash, note, now),
+                        )
+                        drawn_results.append({
+                            "slot": slot_item.slot,
+                            "is_fake": True,
+                            "entered_training": False,
+                            "fake_file": slot_item.fake_file,
+                            "photo_number": None,
+                            "class_index": None,
+                            "price_paid": unit_price,
+                            "image_url": f"/api/competition/fake-photos/{slot_item.fake_file}",
+                        })
+                    else:
+                        real_count += 1
+                        num = int(slot_item.photo_number)
+                        effective_cls = class_for_number(num)
+                        if effective_cls is None:
+                            effective_cls = int((photo_row or {}).get("class_index") or 0)
+                        cur = conn.execute(
+                            "INSERT INTO holdings(group_id, photo_number, bought_price, "
+                            "class_index, bought_at) VALUES(?, ?, ?, ?, ?)",
+                            (group["id"], num, unit_price, effective_cls, now),
+                        )
+                        holding_id = int(cur.lastrowid)
+                        tx_type = f"buy_{spec.pool_id}"
+                        note = f"{spec.label} · جایگاه {slot_item.slot} · واقعی"
+                        conn.execute(
+                            "INSERT INTO transactions(group_id, photo_number, type, price, "
+                            "balance_after, note, created_at) VALUES(?, ?, ?, ?, ?, ?, ?)",
+                            (group["id"], num, tx_type, unit_price, cash, note, now),
+                        )
+                        _copy_holding_to_datasets(
+                            group["id"], num, holding_id, source, effective_cls, copied_paths
+                        )
+                        drawn_results.append({
+                            "slot": slot_item.slot,
+                            "is_fake": False,
+                            "entered_training": True,
+                            "fake_file": None,
+                            "photo_number": num,
+                            "class_index": effective_cls,
+                            "price_paid": unit_price,
+                            "image_url": f"/api/competition/photos/{num}/image",
+                        })
+
+                return {
+                    "group": group["id"],
+                    "pool_id": spec.pool_id,
+                    "pool_label": spec.label,
+                    "unit_price": unit_price,
+                    "total": total,
+                    "cash_after": cash,
+                    "real_count": real_count,
+                    "fake_count": fake_count,
+                    "remaining_in_pool": len(available) - count,
+                    "drawn": drawn_results,
+                }
         except Exception:
             _unlink_paths(copied_paths)
             raise

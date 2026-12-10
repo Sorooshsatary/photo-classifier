@@ -52,27 +52,52 @@
       </section>
 
       <section id="panel-buy" class="panel">
-        <div class="class-card" style="min-height:0;max-width:640px">
+        <div class="class-card" style="min-height:0;max-width:680px">
           <h2>ثبت خرید / فروش</h2>
           <label class="comp-label">گروه
             <select id="buy-group"></select>
           </label>
-          <label class="comp-label">شماره عکس‌ها (مثلاً 5, 12-15)
-            <input id="buy-numbers" type="text" placeholder="5, 12-15" dir="ltr" style="text-align:left" />
+          <label class="comp-label">حالت خرید
+            <select id="buy-mode">
+              <option value="pool1">دسته ۱ — خرید تصادفی (۴۰ عکس · ۴۰٪ کفتار/فیک · قیمت ۳۰)</option>
+              <option value="pool2">دسته ۲ — خرید تصادفی (۸۰ عکس · ۲۰٪ کفتار/فیک · قیمت ۴۰)</option>
+              <option value="custom">خرید سفارشی از بین ۱۲۰ عکس واقعی (۰٪ فیک · قیمت ۶۰)</option>
+            </select>
           </label>
-          <label class="comp-label">دسته عکس‌های خریده‌شده (برای آموزش مدل گروه)
-            <select id="buy-class"></select>
-          </label>
-          <label class="comp-label">قیمت هر عکس (خالی = قیمت ثبت‌شده عکس)
-            <input id="buy-price" type="number" min="0" step="1" placeholder="" />
-          </label>
+
+          <div id="buy-random-fields">
+            <p class="summary" id="buy-pool-info">در حال بارگذاری وضعیت دسته...</p>
+            <label class="comp-label">تعداد عکس برای انتخاب تصادفی
+              <input id="buy-count" type="number" min="1" max="80" step="1" value="1" />
+            </label>
+            <label class="comp-label">قیمت هر عکس (خالی = قیمت پیش‌فرض دسته)
+              <input id="buy-random-price" type="number" min="0" step="1" placeholder="" />
+            </label>
+            <div class="row">
+              <button id="buy-random-btn" class="primary" type="button">قرعه‌کشی و خرید تصادفی</button>
+            </div>
+          </div>
+
+          <div id="buy-custom-fields" hidden>
+            <label class="comp-label">شماره عکس‌ها (مثلاً 5, 12-15)
+              <input id="buy-numbers" type="text" placeholder="5, 12-15" dir="ltr" style="text-align:left" />
+            </label>
+            <label class="comp-label">دسته عکس‌های خریده‌شده (برای آموزش مدل گروه)
+              <select id="buy-class"></select>
+            </label>
+            <label class="comp-label">قیمت هر عکس (خالی = ۶۰)
+              <input id="buy-price" type="number" min="0" step="1" placeholder="" />
+            </label>
+            <div class="row">
+              <button id="buy-btn" class="primary" type="button">ثبت خرید سفارشی</button>
+              <button id="sell-btn" class="ghost-btn" type="button">فروش برگشتی به بانک</button>
+            </div>
+          </div>
+
           <p class="error" id="buy-error" hidden></p>
           <p class="summary" id="buy-msg"></p>
-          <div class="row">
-            <button id="buy-btn" class="primary" type="button">ثبت خرید</button>
-            <button id="sell-btn" class="ghost-btn" type="button">فروش برگشتی به بانک</button>
-          </div>
         </div>
+        <div class="album-grid" id="buy-draw-results" style="margin-top:16px"></div>
       </section>
 
       <section id="panel-photos" class="panel">
@@ -140,7 +165,13 @@
             <label class="comp-label">سرمایه شروع هر گروه
               <input id="set-capital" type="number" min="0" step="1" />
             </label>
-            <label class="comp-label">قیمت پیش‌فرض هر عکس
+            <label class="comp-label">قیمت دسته ۱ (۴۰٪ فیک — تصادفی)
+              <input id="set-pool1-price" type="number" min="0" step="1" />
+            </label>
+            <label class="comp-label">قیمت دسته ۲ (۲۰٪ فیک — تصادفی)
+              <input id="set-pool2-price" type="number" min="0" step="1" />
+            </label>
+            <label class="comp-label">قیمت خرید سفارشی (۱ تا ۱۲۰ واقعی)
               <input id="set-price" type="number" min="0" step="1" />
             </label>
             <label class="comp-label">قیمت پیش‌فرض عکس تست
@@ -266,6 +297,6 @@
 
           </main>
 
-    <script src="/app.js?v=11"></script>
+    <script src="/app.js?v=12"></script>
   </body>
 </html>
