@@ -316,6 +316,7 @@ $("#test-folder-btn").addEventListener("click", async () => {
   const body = new FormData();
   if ($("#test-group").value) body.append("group_id", $("#test-group").value);
   body.append("test_set", state.testsetSet || "test");
+  body.append("include_hard", $("#testset-include-hard").checked ? "true" : "false");
   try {
     const data = await api("/api/competition/test-folder", { method: "POST", body });
     const acc = data.accuracy == null ? "" : ` · دقت ${toFa(Math.round(data.accuracy * 100))}٪ روی ${toFa(data.scored)} عکس دارای برچسب واقعی`;
@@ -369,6 +370,10 @@ function parseRunArch(modelLabel) {
   return m ? m[1] : "SmallCNN";
 }
 
+function testSetLabel(s) {
+  return s === "hard" ? "تست سخت" : s === "both" ? "معمولی + سخت" : "معمولی";
+}
+
 async function renderRunHistory() {
   const id = $("#run-group").value;
   const data = await api("/api/competition/test-runs");
@@ -379,7 +384,7 @@ async function renderRunHistory() {
       <td>${fmtLocal(r.created_at)}</td>
       <td>${escapeHtml(r.model || "")}</td>
       <td>${escapeHtml(parseRunArch(r.model))}</td>
-      <td>${r.test_set === "hard" ? "تست سخت" : "معمولی"}</td>
+      <td>${testSetLabel(r.test_set)}</td>
       <td>${r.accuracy == null ? "—" : toFa(Math.round(r.accuracy * 100)) + "٪"}</td>
       <td>${toFa(r.correct || 0)} / ${toFa(r.scored || 0)}</td>
       <td>${r.epochs == null ? "—" : toFa(r.epochs)}</td>
@@ -438,7 +443,8 @@ $("#run-btn").addEventListener("click", async () => {
     const tBody = new FormData();
     tBody.append("group_id", id);
     tBody.append("epochs", $("#run-epochs").value);
-    tBody.append("test_set", $("#run-testset").value);
+    tBody.append("test_set", "test");
+    tBody.append("include_hard", $("#run-include-hard").checked ? "true" : "false");
     const data = await api("/api/competition/test-folder", { method: "POST", body: tBody });
     setProgress(100, "تمام شد.");
     const acc = data.accuracy == null ? "" : ` · دقت ${toFa(Math.round(data.accuracy * 100))}٪ روی ${toFa(data.scored)} عکس دارای برچسب واقعی (${toFa(data.correct)} درست)`;
@@ -562,6 +568,7 @@ $("#run-all-btn").addEventListener("click", async () => {
     body.append("arch", $("#all-arch").value);
     body.append("epochs", $("#all-epochs").value);
     body.append("batch_size", "8");
+    body.append("include_hard", $("#all-include-hard").checked ? "true" : "false");
     body.append("prefix", $("#all-prefix").value.trim());
     let st = await api("/api/competition/run-all", { method: "POST", body });
     setProgress(5, st.message || "شروع شد...");

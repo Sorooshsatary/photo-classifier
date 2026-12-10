@@ -153,6 +153,9 @@ def init_db() -> None:
             conn.execute("ALTER TABLE test_runs ADD COLUMN epochs INTEGER")
         if "test_set" not in existing:
             conn.execute("ALTER TABLE test_runs ADD COLUMN test_set TEXT NOT NULL DEFAULT 'test'")
+        existing_items = [r[1] for r in conn.execute("PRAGMA table_info(test_run_items)").fetchall()]
+        if "test_set" not in existing_items:
+            conn.execute("ALTER TABLE test_run_items ADD COLUMN test_set TEXT NOT NULL DEFAULT 'test'")
         # مهاجرت به خرید چندباره: هر عکس فروخته‌شده قدیمی یک ردیف دارایی می‌شود،
         # بعد ستون‌های مالک/وضعیت روی photos خالی می‌شوند و دیگر منبع حقیقت نیستند.
         migrated = conn.execute(
@@ -804,10 +807,10 @@ def record_test_run(group_id: str | None, model: str, results: list[dict],
         for r in results:
             conn.execute(
                 "INSERT INTO test_run_items(run_id, photo_number, file, label, "
-                "predicted_index, truth, confidence) VALUES(?, ?, ?, ?, ?, ?, ?)",
+                "predicted_index, truth, confidence, test_set) VALUES(?, ?, ?, ?, ?, ?, ?, ?)",
                 (run_id, r.get("number"), r.get("file") or "",
                  r.get("label", "?"), r.get("index"), r.get("truth"),
-                 r.get("confidence")),
+                 r.get("confidence"), r.get("test_set") or "test"),
             )
     return {"id": run_id, "group_id": group_id, "model": model,
             "total": len(results), "counts": counts, "accuracy": accuracy,

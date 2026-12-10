@@ -511,6 +511,19 @@ def _test_dir(test_set: str) -> Path:
     raise HTTPException(400, "مجموعه تست نامعتبر است.")
 
 
+def _resolve_test_files(test_set: str, include_hard: bool) -> tuple[list[Path], str]:
+    """فایل‌های تست را برمی‌گرداند + برچسب مجموعه‌ای که اجرا می‌شود.
+    include_hard یعنی ۱۵ عکس سخت هم به تست اضافه شود."""
+    name = (test_set or "test").strip().lower()
+    if name not in ("test", "hard"):
+        raise HTTPException(400, "مجموعه تست نامعتبر است.")
+    if name == "hard" and not include_hard:
+        return list_images(TEST_HARD_DIR), "hard"
+    if include_hard:
+        return list_images(TEST_DIR) + list_images(TEST_HARD_DIR), "both"
+    return list_images(TEST_DIR), "test"
+
+
 def _evaluate_test_files(
     model: ImageClassifier,
     gid: str | None,
@@ -518,8 +531,7 @@ def _evaluate_test_files(
     files: list[Path],
     epochs: int | None,
     with_thumbs: bool = True,
-    base: Path = TEST_DIR,
-    test_set: str = "test",
+    run_test_set: str = "test",
 ) -> dict:
     results = model.predict_paths(files)
     correct = 0
@@ -536,8 +548,13 @@ def _evaluate_test_files(
             except ValueError:
                 truth = None
         row["number"] = parse_photo_number(path.name)
-        row["file"] = path.relative_to(base).as_posix()
-        row["test_set"] = test_set
+        # هر فایل نسبت به پوشه خودش (test یا test-hard) آدرس‌دهی می‌شود
+        if path.is_relative_to(TEST_HARD_DIR):
+            row["file"] = path.relative_to(TEST_HARD_DIR).as_posix()
+            row["test_set"] = "hard"
+        else:
+            row["file"] = path.relative_to(TEST_DIR).as_posix()
+            row["test_set"] = "test"
         row["truth"] = truth
         if truth is not None and row.get("index", -1) >= 0:
             scored += 1
@@ -551,7 +568,7 @@ def _evaluate_test_files(
     accuracy = (correct / scored) if scored else None
     run = competition.record_test_run(gid, model_label, results, accuracy,
                                       correct=correct, scored=scored, epochs=epochs,
-                                      test_set=test_set)
+                                      test_set=run_test_set)
     counts: dict[str, int] = {name: 0 for name in model.class_names}
     for row in results:
         if row.get("index", -1) >= 0:
@@ -564,9 +581,9 @@ def _evaluate_test_files(
 @app.post("/api/competition/test-folder")
 def competition_test_folder(group_id: str | None = Form(None),
                            epochs: int | None = Form(None),
-                           test_set: str = Form("test")) -> dict:
-    base = _test_dir(test_set)
-    files = list_images(base)
+                           test_set: str = Form("test"),
+                           include_hard: bool = Form(False)) -> dict:
+    files, run_test_set = _resolve_test_files(test_set, include_hard)
     if not files:
         raise HTTPException(400, "پوشه تست خالی است؛ عکس تست داخل آن بگذار.")
     gid: str | None = None
@@ -586,8 +603,7 @@ def competition_test_folder(group_id: str | None = Form(None),
         if not model.is_ready():
             raise HTTPException(400, "اول مدل سراسری را آموزش بده.")
     return _evaluate_test_files(model, gid, model_label, files, epochs,
-                                with_thumbs=True, base=base,
-                                test_set=(test_set or "test").strip().lower())
+                                with_thumbs=True, run_test_set=run_test_set)
 
 
 @app.post("/api/competition/run-all")
@@ -597,9 +613,10 @@ def competition_run_all(
     batch_size: int = Form(8),
     seed: int = Form(SEED),
     prefix: str = Form(""),
+    include_hard: bool = Form(False),
 ) -> dict:
     arch_spec = _require_arch(arch)
-    files = list_images(TEST_DIR)
+    files, run_test_set = _resolve_test_files("test", include_hard)
     if not files:
         raise HTTPException(400, "پوشه test خالی است؛ عکس تست داخل آن بگذار.")
     epochs = max(3, min(40, int(epochs)))
@@ -631,6 +648,7 @@ def competition_run_all(
             "error": None,
             "arch": arch,
             "epochs": epochs,
+            "test_set": run_test_set,
             "total": len(ready_items),
             "completed": 0,
             "current_group": ready_items[0][0],
@@ -657,7 +675,8 @@ def competition_run_all(
                         seed=seed,
                     )
                 model_label = f"مدل گروه {gid} ({arch_label})"
-                ev = _evaluate_test_files(group_classifier, gid, model_label, files, epochs, with_thumbs=False)
+                ev = _evaluate_test_files(group_classifier, gid, model_label, files, epochs,
+                                          with_thumbs=False, run_test_set=run_test_set)
                 run_all_state["results"].append({
                     "group_id": gid,
                     "photos_total": sum(counts),
@@ -665,6 +684,7 @@ def competition_run_all(
                     "arch": arch,
                     "arch_label": arch_label,
                     "epochs": epochs,
+                    "test_set": run_test_set,
                     "train_acc": float(metrics.get("accuracy") or 0.0),
                     "train_loss": float(metrics.get("loss") or 0.0),
                     "correct": ev["correct"],
@@ -701,7 +721,8 @@ def competition_test_run_items(run_id: int) -> dict:
     items = competition.list_test_run_items(run_id)
     test_set = (run or {}).get("test_set") or "test"
     for it in items:
-        it["test_set"] = test_set
+        # هر عکس مجموعه خودش را دارد؛ برای اجراهای قدیمی از مجموعه کل اجرا استفاده کن
+        it["test_set"] = it.get("test_set") or test_set
     return {"items": items, "classes": classifier.class_names,
             "test_set": test_set}
 
