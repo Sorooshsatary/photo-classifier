@@ -53,6 +53,8 @@ DEFAULT_SETTINGS = {
     "sellback_rate": "0.8",
     "question_price": "10",
     "max_active_questions": "3",
+    "show_per_class_correct": "0",
+    "test_reward_per_photo": "10",
 }
 
 _lock = threading.Lock()
@@ -191,6 +193,12 @@ def init_db() -> None:
             conn.execute("ALTER TABLE test_runs ADD COLUMN epochs INTEGER")
         if "test_set" not in existing:
             conn.execute("ALTER TABLE test_runs ADD COLUMN test_set TEXT NOT NULL DEFAULT 'test'")
+        if "awarded_score" not in existing:
+            conn.execute("ALTER TABLE test_runs ADD COLUMN awarded_score REAL")
+        if "awarded_at" not in existing:
+            conn.execute("ALTER TABLE test_runs ADD COLUMN awarded_at TEXT")
+        if "awarded_reward_per_photo" not in existing:
+            conn.execute("ALTER TABLE test_runs ADD COLUMN awarded_reward_per_photo REAL")
         existing_items = [r[1] for r in conn.execute("PRAGMA table_info(test_run_items)").fetchall()]
         if "test_set" not in existing_items:
             conn.execute("ALTER TABLE test_run_items ADD COLUMN test_set TEXT NOT NULL DEFAULT 'test'")
@@ -217,6 +225,17 @@ def init_db() -> None:
             )
 
 
+def _parse_bool_setting(value) -> bool:
+    if isinstance(value, bool):
+        return value
+    s = str(value).strip().lower()
+    if s in ("1", "true", "yes", "on"):
+        return True
+    if s in ("0", "false", "no", "off", ""):
+        return False
+    raise ValueError("مقدار بولی نامعتبر است.")
+
+
 def get_settings() -> dict:
     init_db()
     with _connect() as conn:
@@ -233,6 +252,8 @@ def get_settings() -> dict:
         "sellback_rate": float(out["sellback_rate"]),
         "question_price": float(out["question_price"]),
         "max_active_questions": int(float(out["max_active_questions"])),
+        "show_per_class_correct": _parse_bool_setting(out.get("show_per_class_correct", "0")),
+        "test_reward_per_photo": float(out["test_reward_per_photo"]),
     }
 
 
@@ -248,10 +269,15 @@ def set_settings(**kwargs) -> dict:
         "sellback_rate",
         "question_price",
         "max_active_questions",
+        "show_per_class_correct",
+        "test_reward_per_photo",
     }
     parsed: dict[str, str] = {}
     for key, value in kwargs.items():
         if key not in allowed or value is None:
+            continue
+        if key == "show_per_class_correct":
+            parsed[key] = "1" if _parse_bool_setting(value) else "0"
             continue
         num = float(value)
         if not math.isfinite(num):
@@ -1274,6 +1300,190 @@ def sell_question(question_id: int) -> dict:
     }
 
 
+def adjust_manual_score(group_id: str, delta: float, note: str = "") -> dict:
+    """افزایش یا کاهش دستی امتیاز (موجودی نقد) یک تیم و ثبت در دفتر تراکنش‌ها."""
+    gid = validate_group_id(group_id)
+    delta_val = float(delta)
+    if not math.isfinite(delta_val) or delta_val == 0:
+        raise ValueError("مقدار امتیاز دستی باید عددی غیرصفر و معتبر باشد.")
+    clean_note = str(note or "").strip()
+    init_db()
+    with _lock, _connect() as conn:
+        group = _group_row(conn, gid)
+        cash_before = float(group["cash"])
+        cash_after = cash_before + delta_val
+        tx_type = "manual_add" if delta_val > 0 else "manual_sub"
+        amount = abs(delta_val)
+        tx_note = clean_note or ("افزایش امتیاز دستی" if delta_val > 0 else "کاهش امتیاز دستی")
+        now = _now()
+        conn.execute("UPDATE groups SET cash=? WHERE id=?", (cash_after, gid))
+        cur = conn.execute(
+            "INSERT INTO transactions(group_id, photo_number, type, price, "
+            "balance_after, note, created_at) VALUES(?, 0, ?, ?, ?, ?, ?)",
+            (gid, tx_type, amount, cash_after, tx_note, now),
+        )
+    return {
+        "id": int(cur.lastrowid),
+        "group": gid,
+        "type": tx_type,
+        "delta": delta_val,
+        "amount": amount,
+        "note": tx_note,
+        "cash_before": cash_before,
+        "cash_after": cash_after,
+        "created_at": now,
+    }
+
+
+def list_manual_scores(group_id: str | None = None, limit: int = 100) -> list[dict]:
+    """فهرست تاریخچه تغییرات امتیاز دستی تیم‌ها."""
+    init_db()
+    gid = validate_group_id(group_id) if group_id else None
+    with _connect() as conn:
+        if gid:
+            rows = conn.execute(
+                "SELECT * FROM transactions WHERE group_id=? AND type IN ('manual_add', 'manual_sub') "
+                "ORDER BY id DESC LIMIT ?",
+                (gid, limit),
+            ).fetchall()
+        else:
+            rows = conn.execute(
+                "SELECT * FROM transactions WHERE type IN ('manual_add', 'manual_sub') "
+                "ORDER BY id DESC LIMIT ?",
+                (limit,),
+            ).fetchall()
+    out = []
+    for r in rows:
+        amount = float(r["price"] or 0)
+        is_add = r["type"] == "manual_add"
+        out.append({
+            "id": int(r["id"]),
+            "group_id": r["group_id"],
+            "type": r["type"],
+            "amount": amount,
+            "delta": amount if is_add else -amount,
+            "balance_after": float(r["balance_after"] or 0),
+            "note": r["note"] or "",
+            "created_at": r["created_at"],
+        })
+    return out
+
+
+def award_test_scores(items: list[dict], reward_per_photo: float) -> dict:
+    """محاسبه و ثبت امتیاز تست تیم‌ها طبق شیوه‌نامه:
+    امتیاز تست = (تعداد تصاویر درست تیم - کمترین تعداد درست بین تیم‌ها) × پاداش هر عکس بیشتر.
+    """
+    reward_val = float(reward_per_photo)
+    if not math.isfinite(reward_val) or reward_val < 0:
+        raise ValueError("مقدار پاداش به ازای هر عکس بیشتر باید عددی نامنفی و معتبر باشد.")
+    if not items:
+        raise ValueError("هیچ تیمی برای ثبت امتیاز ارسال نشده است.")
+
+    init_db()
+    with _lock, _connect() as conn:
+        parsed_items: list[dict] = []
+        seen_groups: set[str] = set()
+        for raw in items:
+            gid = validate_group_id(str(raw.get("group_id") or ""))
+            if gid in seen_groups:
+                raise ValueError(f"تیم تکراری در لیست ثبت امتیاز: {gid}")
+            seen_groups.add(gid)
+            run_id_raw = raw.get("run_id")
+            run_id = int(run_id_raw) if run_id_raw is not None and str(run_id_raw).strip() != "" else None
+            include = bool(raw.get("include", True))
+            if run_id is not None:
+                run_row = conn.execute(
+                    "SELECT id, group_id, correct, scored, awarded_score FROM test_runs "
+                    "WHERE id=? AND group_id=?",
+                    (run_id, gid),
+                ).fetchone()
+                if run_row is None:
+                    raise ValueError(f"سابقه تست #{run_id} برای تیم {gid} پیدا نشد.")
+                correct = int(run_row["correct"] or 0)
+                scored = int(run_row["scored"] or 0)
+                already_awarded = run_row["awarded_score"] is not None
+            else:
+                correct = int(raw.get("correct") or 0)
+                scored = int(raw.get("scored") or 0)
+                already_awarded = False
+            if scored <= 0:
+                continue
+            parsed_items.append({
+                "group_id": gid,
+                "run_id": run_id,
+                "correct": correct,
+                "scored": scored,
+                "include": include,
+                "already_awarded": already_awarded,
+            })
+
+        if not parsed_items:
+            raise ValueError("هیچ تیمی با نتیجه تست دارای برچسب معتبر برای ثبت امتیاز وجود ندارد.")
+
+        selected_items = [it for it in parsed_items if it["include"]]
+        if not selected_items:
+            raise ValueError("حداقل یک تیم باید برای ثبت امتیاز انتخاب شود.")
+
+        for it in selected_items:
+            if it["already_awarded"]:
+                raise ValueError(f"امتیاز این دور تست برای تیم {it['group_id']} قبلاً ثبت شده است.")
+
+        min_correct = min(it["correct"] for it in parsed_items)
+        now = _now()
+        awarded_rows: list[dict] = []
+        total_awarded = 0.0
+
+        for it in selected_items:
+            gid = it["group_id"]
+            group = _group_row(conn, gid)
+            extra = max(0, it["correct"] - min_correct)
+            award = round(extra * reward_val, 6)
+            cash_before = float(group["cash"])
+            cash_after = cash_before + award
+            if award > 0:
+                note = (
+                    f"امتیاز تست مدل: {it['correct']} درست "
+                    f"(کف {min_correct}، +{extra} × {reward_val:g} بلوط)"
+                )
+                conn.execute("UPDATE groups SET cash=? WHERE id=?", (cash_after, gid))
+                conn.execute(
+                    "INSERT INTO transactions(group_id, photo_number, type, price, "
+                    "balance_after, note, created_at) VALUES(?, ?, 'test_score', ?, ?, ?, ?)",
+                    (gid, extra, award, cash_after, note, now),
+                )
+            if it["run_id"] is not None:
+                conn.execute(
+                    "UPDATE test_runs SET awarded_score=?, awarded_at=?, awarded_reward_per_photo=? "
+                    "WHERE id=? AND group_id=?",
+                    (award, now, reward_val, it["run_id"], gid),
+                )
+            total_awarded += award
+            awarded_rows.append({
+                "group_id": gid,
+                "run_id": it["run_id"],
+                "correct": it["correct"],
+                "min_correct": min_correct,
+                "extra_correct": extra,
+                "awarded_score": award,
+                "cash_before": cash_before,
+                "cash_after": cash_after,
+            })
+
+        conn.execute(
+            "INSERT INTO settings(key, value) VALUES('test_reward_per_photo', ?) "
+            "ON CONFLICT(key) DO UPDATE SET value=excluded.value",
+            (str(reward_val),),
+        )
+
+    return {
+        "reward_per_photo": reward_val,
+        "min_correct": min_correct,
+        "total_awarded": total_awarded,
+        "awarded": awarded_rows,
+        "created_at": now,
+    }
+
+
 def group_portfolio(group_id: str) -> dict:
     init_db()
     gid = validate_group_id(group_id)
@@ -1300,7 +1510,7 @@ def group_portfolio(group_id: str) -> dict:
             "WHERE group_id=? AND type='sell'", (group["id"],)
         ).fetchone()[0]
         run = conn.execute(
-            "SELECT id, accuracy, correct, scored FROM test_runs "
+            "SELECT id, accuracy, correct, scored, awarded_score, awarded_at FROM test_runs "
             "WHERE group_id=? AND accuracy IS NOT NULL "
             "ORDER BY id DESC LIMIT 1", (group["id"],)
         ).fetchone()
@@ -1346,6 +1556,13 @@ def group_portfolio(group_id: str) -> dict:
         "best_accuracy": float(run["accuracy"]) if run else None,
         "best_correct": int(run["correct"] or 0) if run else None,
         "best_scored": int(run["scored"] or 0) if run else None,
+        "best_run_id": int(run["id"]) if run else None,
+        "best_awarded_score": (
+            float(run["awarded_score"])
+            if (run and run["awarded_score"] is not None)
+            else None
+        ),
+        "best_awarded_at": run["awarded_at"] if run else None,
         "best_correct_per_class": best_correct_per_class,
         "best_scored_per_class": best_scored_per_class,
         "active_questions_count": int(q_row["active_cnt"] or 0),
@@ -1393,6 +1610,9 @@ _EVENT_SPECS: dict[str, tuple[str, str, int]] = {
     "buy_question": ("question", "خرید سوال", -1),
     "grade_question": ("question", "نمره سوال", 1),
     "sell_question": ("question", "فروش سوال", 1),
+    "manual_add": ("manual_score", "افزایش امتیاز دستی", 1),
+    "manual_sub": ("manual_score", "کاهش امتیاز دستی", -1),
+    "test_score": ("test_score", "امتیاز تست مدل", 1),
 }
 
 
@@ -1467,6 +1687,10 @@ def list_all_events(group_id: str | None = None, limit: int | None = None) -> li
             item_label = f"تست #{num}"
         elif tx_type in ("buy_question", "grade_question", "sell_question"):
             item_label = f"سوال #{num}"
+        elif tx_type in ("manual_add", "manual_sub"):
+            item_label = "امتیاز دستی"
+        elif tx_type == "test_score":
+            item_label = f"+{num} درست" if num > 0 else "امتیاز تست"
 
         out.append({
             "id": int(r["id"]),

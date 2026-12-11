@@ -415,7 +415,7 @@ h1 { margin: 0; font-size: 24px; font-weight: 900; line-height: 1.4; }
   color: var(--text); border-radius: var(--radius); padding: 10px 12px; font: inherit; text-align: right;
 }
 .comp-h { margin: 26px 0 10px; font-size: 18px; font-weight: 900; }
-#detail-group, #test-group, #buy-group, #buy-class, #run-group, #run-arch, #run-epochs, #all-arch, #all-epochs, #all-prefix, #epochs, #batch, #photo-search, #photo-class-filter, #photo-pool-filter, #photo-view-mode, #testset-set, #buy-test-group, #q-group {
+#detail-group, #test-group, #buy-group, #buy-class, #run-group, #run-arch, #run-epochs, #all-arch, #all-epochs, #all-prefix, #epochs, #batch, #photo-search, #photo-class-filter, #photo-pool-filter, #photo-view-mode, #testset-set, #buy-test-group, #q-group, #ms-group, #ms-history-filter {
   background: var(--surface); border: 1px solid var(--border); color: var(--text);
   border-radius: var(--radius); padding: 10px 12px; font: inherit;
 }
@@ -559,8 +559,23 @@ h1 { margin: 0; font-size: 24px; font-weight: 900; line-height: 1.4; }
   padding: 4px;
 }
 .event-icon.sell,
-.event-icon.sell_question {
+.event-icon.sell_question,
+.event-icon.manual_sub {
   color: var(--red);
+}
+.event-icon.manual_add {
+  color: var(--accent);
+}
+.ms-quick-chips {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  margin-top: 6px;
+}
+.ms-chip {
+  min-height: 30px;
+  padding: 4px 12px;
+  font-size: 13px;
 }
 .event-icon.buy_question {
   color: var(--amber);
@@ -582,4 +597,29 @@ h1 { margin: 0; font-size: 24px; font-weight: 900; line-height: 1.4; }
   font-variant-numeric: tabular-nums;
   direction: ltr;
   display: inline-block;
+}
+.comp-check {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  cursor: pointer;
+  color: var(--text);
+}
+.comp-check input[type="checkbox"] {
+  width: 18px;
+  height: 18px;
+  margin-top: 0;
+  accent-color: var(--accent);
+  flex-shrink: 0;
+}
+.event-icon.test_score {
+  color: var(--accent);
+}
+#all-reward-per-photo {
+  background: var(--surface);
+  border: 1px solid var(--border);
+  color: var(--text);
+  border-radius: var(--radius);
+  padding: 10px 12px;
+  font: inherit;
 }

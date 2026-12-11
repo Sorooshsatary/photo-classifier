@@ -7,7 +7,7 @@
     <link rel="preconnect" href="https://fonts.googleapis.com" />
     <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
     <link href="https://fonts.googleapis.com/css2?family=Vazirmatn:wght@400;500;700;800;900&display=swap" rel="stylesheet" />
-    <link rel="stylesheet" href="/style.css?v=10" />
+    <link rel="stylesheet" href="/style.css?v=12" />
   </head>
   <body>
     <header class="top">
@@ -29,6 +29,7 @@
       <button class="tab" data-tab="bought" type="button">جدول خریدها و اتفاق‌ها</button>
       <button class="tab" data-tab="buy" type="button">ثبت خرید</button>
       <button class="tab" data-tab="questions" type="button">خرید سوال</button>
+      <button class="tab" data-tab="manual-score" type="button">امتیاز دستی</button>
       <button class="tab" data-tab="photos" type="button">مجموعه عکس‌ها</button>
       <button class="tab" data-tab="testset" type="button">مجموعه تست</button>
       <button class="tab" data-tab="run" type="button">اجرای تست</button>
@@ -60,6 +61,10 @@
             <option value="buy_question">خرید سوال</option>
             <option value="grade_question">نمره سوال</option>
             <option value="sell_question">فروش سوال</option>
+            <option value="manual_score">همه امتیازهای دستی</option>
+            <option value="manual_add">افزایش امتیاز دستی</option>
+            <option value="manual_sub">کاهش امتیاز دستی</option>
+            <option value="test_score">امتیاز تست مدل</option>
           </select>
           <select id="bought-group-filter" aria-label="فیلتر تیم">
             <option value="">همه تیم‌ها</option>
@@ -173,6 +178,46 @@
         </div>
       </section>
 
+      <section id="panel-manual-score" class="panel">
+        <div class="class-card" style="min-height:0;max-width:680px">
+          <h2>امتیاز دستی (افزایش یا کاهش)</h2>
+          <p class="summary">امتیاز مستقیم به موجودی نقد (و ارزش خالص) تیم اضافه یا از آن کم می‌شود و در جدول اتفاق‌ها و دفتر ثبت می‌گردد.</p>
+          <label class="comp-label">تیم
+            <select id="ms-group"></select>
+          </label>
+          <p class="summary" id="ms-team-status">در حال بارگذاری وضعیت تیم...</p>
+          <label class="comp-label">مقدار امتیاز
+            <input id="ms-amount" type="number" min="0" step="any" placeholder="مثلاً 50" dir="ltr" style="text-align:left" />
+          </label>
+          <div class="ms-quick-chips" aria-label="مقادیر سریع">
+            <button class="mini ms-chip" type="button" data-amount="10">۱۰</button>
+            <button class="mini ms-chip" type="button" data-amount="20">۲۰</button>
+            <button class="mini ms-chip" type="button" data-amount="50">۵۰</button>
+            <button class="mini ms-chip" type="button" data-amount="100">۱۰۰</button>
+          </div>
+          <label class="comp-label">توضیحات (اختیاری)
+            <input id="ms-note" type="text" placeholder="مثلاً بابت امتیاز ویژه یا جریمه..." />
+          </label>
+          <p class="error" id="ms-error" hidden></p>
+          <p class="summary" id="ms-msg"></p>
+          <div class="row" style="justify-content:flex-start">
+            <button id="ms-add-btn" class="primary" type="button">افزایش امتیاز (+)</button>
+            <button id="ms-sub-btn" class="ghost-btn danger" type="button">کاهش امتیاز (-)</button>
+          </div>
+        </div>
+
+        <div class="row" style="justify-content:space-between;align-items:center;margin-top:26px">
+          <h2 class="comp-h" style="margin:0">تاریخچه امتیازهای دستی</h2>
+          <select id="ms-history-filter" aria-label="فیلتر تاریخچه امتیاز دستی">
+            <option value="all">همه تیم‌ها</option>
+            <option value="selected">فقط تیم انتخاب‌شده</option>
+          </select>
+        </div>
+        <div class="sheet-wrap" style="margin-top:10px">
+          <table class="sheet-table" id="ms-history-table" dir="rtl"></table>
+        </div>
+      </section>
+
       <section id="panel-photos" class="panel">
         <div class="row" style="justify-content:flex-start;flex-wrap:wrap;margin-bottom:12px">
           <input id="photo-search" type="search" placeholder="جستجو: شماره عکس..." style="max-width:200px" />
@@ -267,6 +312,13 @@
             </label>
             <label class="comp-label">حداکثر سوال فعال همزمان هر تیم
               <input id="set-max-questions" type="number" min="0" step="1" />
+            </label>
+            <label class="comp-label">پاداش پیش‌فرض به ازای هر عکس درست بیشتر (بلوط)
+              <input id="set-test-reward" type="number" min="0" step="any" />
+            </label>
+            <label class="comp-label comp-check">
+              <input id="set-show-per-class" type="checkbox" />
+              <span>نمایش تعداد درست هر دسته در جدول نتایج همه تیم‌ها</span>
             </label>
             <div class="row">
               <button id="save-settings" class="primary" type="button">ذخیره تنظیمات</button>
@@ -377,6 +429,35 @@
           <div class="chart-wrap" id="all-chart"></div>
         </div>
 
+        <div class="class-card" style="min-height:0;margin-top:20px" id="all-scoring-card">
+          <div class="chart-head" style="margin-bottom:8px">
+            <h2 class="comp-h" style="margin:0">محاسبه و ثبت امتیاز تست (طبق شیوه‌نامه)</h2>
+            <span class="summary" id="all-floor-info" style="margin:0"></span>
+          </div>
+          <p class="summary" style="margin-top:0">
+            فرمول: <b>امتیاز تست = (تعداد تصاویر درست تیم − کمترین تعداد درست بین تیم‌ها) × پاداش هر عکس بیشتر</b>
+          </p>
+          <div class="row" style="justify-content:flex-start;align-items:flex-end;gap:12px">
+            <label class="comp-label" style="margin:0;min-width:260px">پاداش به ازای هر عکس درست بیشتر (بلوط)
+              <input id="all-reward-per-photo" type="number" min="0" step="any" placeholder="مثلاً 10" />
+            </label>
+            <button id="all-preview-score-btn" class="ghost-btn" type="button">نمایش جدول ثبت امتیاز</button>
+            <button id="all-award-btn" class="primary" type="button">ثبت امتیاز تیم‌ها</button>
+          </div>
+          <p class="error" id="all-award-error" hidden></p>
+          <p class="summary" id="all-award-msg"></p>
+          <div id="all-score-preview-wrap" hidden style="margin-top:14px">
+            <h3 class="comp-h" style="margin:0 0 8px;font-size:15px">جدول تایید و ثبت امتیاز تست تیم‌ها</h3>
+            <div class="sheet-wrap">
+              <table class="sheet-table" id="all-score-table" dir="rtl"></table>
+            </div>
+            <div class="row" style="justify-content:flex-start;margin-top:12px">
+              <button id="all-confirm-award-btn" class="primary" type="button">تایید و ثبت نهایی امتیازها</button>
+              <button id="all-cancel-preview-btn" class="ghost-btn" type="button">بستن پیش‌نمایش</button>
+            </div>
+          </div>
+        </div>
+
         <h2 class="comp-h">جدول نتایج همه تیم‌ها</h2>
         <div class="sheet-wrap">
           <table class="sheet-table" id="all-table" dir="rtl"></table>
@@ -385,6 +466,6 @@
 
           </main>
 
-    <script src="/app.js?v=21"></script>
+    <script src="/app.js?v=23"></script>
   </body>
 </html>

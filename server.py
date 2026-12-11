@@ -377,7 +377,9 @@ def competition_settings(starting_capital: float | None = Form(None),
                          test_photo_price: float | None = Form(None),
                          sellback_rate: float | None = Form(None),
                          question_price: float | None = Form(None),
-                         max_active_questions: int | None = Form(None)) -> dict:
+                         max_active_questions: int | None = Form(None),
+                         show_per_class_correct: bool | None = Form(None),
+                         test_reward_per_photo: float | None = Form(None)) -> dict:
     try:
         return competition.set_settings(starting_capital=starting_capital,
                                         default_photo_price=default_photo_price,
@@ -387,7 +389,9 @@ def competition_settings(starting_capital: float | None = Form(None),
                                         test_photo_price=test_photo_price,
                                         sellback_rate=sellback_rate,
                                         question_price=question_price,
-                                        max_active_questions=max_active_questions)
+                                        max_active_questions=max_active_questions,
+                                        show_per_class_correct=show_per_class_correct,
+                                        test_reward_per_photo=test_reward_per_photo)
     except ValueError as exc:
         raise HTTPException(400, str(exc))
 
@@ -475,6 +479,24 @@ def competition_grade_question(question_id: int, score: float = Form(...)) -> di
 def competition_sell_question(question_id: int) -> dict:
     try:
         return competition.sell_question(question_id)
+    except ValueError as exc:
+        raise HTTPException(400, str(exc))
+
+
+@app.get("/api/competition/manual-scores")
+def competition_manual_scores(group_id: str | None = None, limit: int = 100) -> dict:
+    gid = _require_valid_group_id(group_id) if group_id else None
+    return {"items": competition.list_manual_scores(gid, limit)}
+
+
+@app.post("/api/competition/manual-score")
+def competition_manual_score(
+    group_id: str = Form(...),
+    delta: float = Form(...),
+    note: str = Form(""),
+) -> dict:
+    try:
+        return competition.adjust_manual_score(group_id, delta, note)
     except ValueError as exc:
         raise HTTPException(400, str(exc))
 
@@ -808,6 +830,7 @@ def competition_run_all(
                                           with_thumbs=False, run_test_set=run_test_set,
                                           should_stop=lambda: bool(run_all_state.get("cancel")))
                 run_all_state["results"].append({
+                    "run_id": ev["run"]["id"],
                     "group_id": gid,
                     "photos_total": sum(counts),
                     "per_class": counts,
@@ -822,6 +845,7 @@ def competition_run_all(
                     "correct_per_class": ev["correct_per_class"],
                     "scored_per_class": ev["scored_per_class"],
                     "accuracy": ev["accuracy"],
+                    "awarded_score": None,
                 })
                 run_all_state["completed"] = idx
             run_all_state["current_group"] = None
@@ -860,6 +884,36 @@ def competition_run_all_cancel() -> dict:
 @app.get("/api/competition/run-all/status")
 def competition_run_all_status() -> dict:
     return run_all_state
+
+
+@app.post("/api/competition/award-test-scores")
+def competition_award_test_scores(payload: dict = Body(...)) -> dict:
+    if run_all_state.get("running"):
+        raise HTTPException(409, "تست همه تیم‌ها هنوز در حال اجراست؛ پس از پایان امتیاز را ثبت کن.")
+    items = payload.get("items") or []
+    reward_per_photo = payload.get("reward_per_photo")
+    if reward_per_photo is None:
+        raise HTTPException(400, "مقدار پاداش به ازای هر عکس بیشتر را وارد کن.")
+    try:
+        res = competition.award_test_scores(items, float(reward_per_photo))
+    except (ValueError, TypeError) as exc:
+        raise HTTPException(400, str(exc))
+    awarded_by_run = {
+        int(a["run_id"]): a["awarded_score"]
+        for a in res.get("awarded", [])
+        if a.get("run_id") is not None
+    }
+    awarded_by_group = {
+        a["group_id"]: a["awarded_score"]
+        for a in res.get("awarded", [])
+    }
+    for row in run_all_state.get("results") or []:
+        rid = row.get("run_id")
+        if rid is not None and int(rid) in awarded_by_run:
+            row["awarded_score"] = awarded_by_run[int(rid)]
+        elif rid is None and row.get("group_id") in awarded_by_group:
+            row["awarded_score"] = awarded_by_group[row["group_id"]]
+    return res
 
 
 @app.get("/api/competition/test-runs")
