@@ -184,7 +184,7 @@ function renderPhotos() {
       const clsName = classes[p.class_index] || `دسته ${p.class_index + 1}`;
       const boughtTxt = (p.purchase_count || 0) > 0 ? ` · خرید: ${toFa(p.purchase_count)}` : "";
       return `<div class="album-item">
-        <img src="/api/competition/photos/${p.number}/image" alt="#${p.number}" loading="lazy" />
+        <img src="/api/competition/photos/${p.number}/image?v=${p.class_index}" alt="#${p.number}" loading="lazy" />
         <div class="testset-cap"><b>#${toFa(p.number)}</b> · ${escapeHtml(clsName)}${boughtTxt}</div>
       </div>`;
     }).join("") || `<p class="summary">عکسی با این فیلتر پیدا نشد.</p>`;
@@ -195,7 +195,7 @@ function renderPhotos() {
       <thead><tr><th>شماره</th><th>عکس</th><th>نام دسته</th><th>قیمت سفارشی</th><th>تعداد خرید</th></tr></thead>
       <tbody>${items.map((p) => `<tr>
         <td>${toFa(p.number)}</td>
-        <td><img src="/api/competition/photos/${p.number}/image" alt="" loading="lazy" style="width:56px;height:56px;object-fit:cover;border-radius:10px" /></td>
+        <td><img src="/api/competition/photos/${p.number}/image?v=${p.class_index}" alt="" loading="lazy" style="width:56px;height:56px;object-fit:cover;border-radius:10px" /></td>
         <td>${escapeHtml(classes[p.class_index] || `دسته ${p.class_index + 1}`)}</td>
         <td>${toFa(Math.round(p.custom_price ?? p.price))}</td>
         <td>${toFa(p.purchase_count || 0)}</td>
@@ -597,7 +597,7 @@ async function doBuyOrSell(kind) {
         `${toFa(bought.length)} عکس سفارشی خریده شد: ${itemsText} · مجموع ${toFa(Math.round(data.total))} · موجودی بعد ${toFa(Math.round(data.cash_after))}`;
       if ($("#buy-draw-results")) {
         $("#buy-draw-results").innerHTML = bought.map((p) => `<div class="album-item">
-          <img src="/api/competition/photos/${p.number}/image" alt="" />
+          <img src="/api/competition/photos/${p.number}/image?v=${p.class_index}" alt="" />
           <div class="testset-cap">عکس #${toFa(p.number)} (${escapeHtml(classes[p.class_index] || "")}) ✅</div>
         </div>`).join("");
       }

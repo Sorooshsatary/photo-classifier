@@ -309,7 +309,7 @@ def competition_photo_image(number: int):
     path = competition.photo_file(number)
     if not path:
         raise HTTPException(404, "عکس پیدا نشد.")
-    return FileResponse(path)
+    return FileResponse(path, headers={"Cache-Control": "no-store, max-age=0"})
 
 
 @app.get("/api/competition/groups")
