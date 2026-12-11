@@ -1680,7 +1680,7 @@ def leaderboard() -> list[dict]:
         groups = conn.execute("SELECT id FROM groups ORDER BY id").fetchall()
     boards = [group_portfolio(g["id"]) for g in groups]
     for rank, item in enumerate(
-            sorted(boards, key=lambda x: x["net_worth"], reverse=True), start=1):
+            sorted(boards, key=lambda x: x["cash"], reverse=True), start=1):
         item["rank"] = rank
     return sorted(boards, key=lambda x: x["rank"])
 

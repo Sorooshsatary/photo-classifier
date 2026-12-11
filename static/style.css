@@ -58,10 +58,10 @@ h1 { margin: 0; font-size: 24px; font-weight: 900; line-height: 1.4; }
 .subtitle { margin: 0; color: var(--dim); font-size: 14px; }
 .status { color: var(--dim); margin: 0; font-size: 13px; }
 
-/* نوار ۶ آماره */
+/* نوار ۵ آماره */
 .stats {
   display: grid;
-  grid-template-columns: repeat(6, minmax(0, 1fr));
+  grid-template-columns: repeat(5, minmax(0, 1fr));
   gap: 12px;
   margin-bottom: 14px;
 }
@@ -81,11 +81,11 @@ h1 { margin: 0; font-size: 24px; font-weight: 900; line-height: 1.4; }
   z-index: 10;
   display: flex;
   flex-direction: row;
+  flex-wrap: wrap;
   gap: 8px;
   padding: 8px 0;
   margin-bottom: 18px;
   background: var(--bg);
-  overflow-x: auto;
 }
 .tab, .primary, .ghost, .ghost-btn, .mini {
   border: 0;

@@ -115,12 +115,12 @@ async function loadCompetition() {
   const groups = await api("/api/competition/groups");
   state.compGroups = groups.groups || [];
   // نوار ۶ آماره بالای صفحه — مثل اسپیس
-  const totalWorth = state.compGroups.reduce((s, g) => s + (g.net_worth || 0), 0);
+  const totalCash = state.compGroups.reduce((s, g) => s + (g.cash || 0), 0);
   $("#stat-teams").textContent = toFa(data.groups_count);
   $("#stat-photos").textContent = toFa(data.photos_total);
   $("#stat-bought").textContent = toFa(data.photos_purchases);
   $("#stat-test").textContent = toFa(data.test_total);
-  $("#stat-worth").textContent = toFa(Math.round(totalWorth));
+  $("#stat-worth").textContent = toFa(Math.round(totalCash));
   const opts = state.compGroups.map((g) => `<option value="${escapeHtml(g.id)}">${escapeHtml(g.id)}</option>`).join("");
   setSelectOptions($("#buy-group"), opts);
   if ($("#q-group")) setSelectOptions($("#q-group"), opts);
@@ -165,8 +165,8 @@ function renderLeaderboard() {
   const groups = state.compGroups.filter((g) => !q || String(g.id).includes(q));
   $("#leader-table").innerHTML = groups.map((g) => `<div class="leader-row">
       <span class="rank-circle${g.rank <= 3 ? " top" : ""}">${toFa(g.rank)}</span>
-      <div class="leader-main"><b>${escapeHtml(g.id)}</b><span>نقد: ${toFa(Math.round(g.cash))} · عکس: ${toFa(g.holdings_count)} · ارزش عکس‌ها: ${toFa(Math.round(g.holdings_value))}${g.active_questions_count ? " · سوال فعال: " + toFa(g.active_questions_count) : ""}${g.best_accuracy == null ? "" : " · دقت: " + toFa(Math.round(g.best_accuracy * 100)) + "٪"}</span></div>
-      <div class="leader-worth"><span>ارزش خالص</span><b>${toFa(Math.round(g.net_worth))}</b></div>
+      <div class="leader-main"><b>${escapeHtml(g.id)}</b><span>عکس: ${toFa(g.holdings_count)}${g.active_questions_count ? " · سوال فعال: " + toFa(g.active_questions_count) : ""}${g.best_accuracy == null ? "" : " · دقت: " + toFa(Math.round(g.best_accuracy * 100)) + "٪"}</span></div>
+      <div class="leader-worth"><span>پول نقد</span><b>${toFa(Math.round(g.cash))}</b></div>
       <button class="mini" type="button" data-ms-group="${escapeHtml(g.id)}">امتیاز +/-</button>
       <button class="mini danger leader-del" type="button" data-del-group="${escapeHtml(g.id)}">حذف</button>
     </div>`).join("") || `<div class="leader-row">تیمی پیدا نشد.</div>`;
@@ -1767,7 +1767,7 @@ function updateManualScoreTeamStatus() {
     return;
   }
   statusEl.textContent =
-    `تیم ${g.id} · موجودی نقد فعلی: ${toFa(Math.round(g.cash))} · ارزش عکس‌ها: ${toFa(Math.round(g.holdings_value))} · ارزش خالص: ${toFa(Math.round(g.net_worth))}`;
+    `تیم ${g.id} · پول نقد فعلی: ${toFa(Math.round(g.cash))} · عکس: ${toFa(g.holdings_count)}`;
 }
 
 async function loadManualScores() {
