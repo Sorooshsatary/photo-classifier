@@ -54,6 +54,7 @@ DEFAULT_SETTINGS = {
     "question_price": "10",
     "max_active_questions": "3",
     "show_per_class_correct": "0",
+    "show_per_class_photos": "0",
     "test_reward_per_photo": "10",
 }
 
@@ -253,6 +254,7 @@ def get_settings() -> dict:
         "question_price": float(out["question_price"]),
         "max_active_questions": int(float(out["max_active_questions"])),
         "show_per_class_correct": _parse_bool_setting(out.get("show_per_class_correct", "0")),
+        "show_per_class_photos": _parse_bool_setting(out.get("show_per_class_photos", "0")),
         "test_reward_per_photo": float(out["test_reward_per_photo"]),
     }
 
@@ -270,13 +272,14 @@ def set_settings(**kwargs) -> dict:
         "question_price",
         "max_active_questions",
         "show_per_class_correct",
+        "show_per_class_photos",
         "test_reward_per_photo",
     }
     parsed: dict[str, str] = {}
     for key, value in kwargs.items():
         if key not in allowed or value is None:
             continue
-        if key == "show_per_class_correct":
+        if key in ("show_per_class_correct", "show_per_class_photos"):
             parsed[key] = "1" if _parse_bool_setting(value) else "0"
             continue
         num = float(value)

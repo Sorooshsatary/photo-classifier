@@ -379,6 +379,7 @@ def competition_settings(starting_capital: float | None = Form(None),
                          question_price: float | None = Form(None),
                          max_active_questions: int | None = Form(None),
                          show_per_class_correct: bool | None = Form(None),
+                         show_per_class_photos: bool | None = Form(None),
                          test_reward_per_photo: float | None = Form(None)) -> dict:
     try:
         return competition.set_settings(starting_capital=starting_capital,
@@ -391,6 +392,7 @@ def competition_settings(starting_capital: float | None = Form(None),
                                         question_price=question_price,
                                         max_active_questions=max_active_questions,
                                         show_per_class_correct=show_per_class_correct,
+                                        show_per_class_photos=show_per_class_photos,
                                         test_reward_per_photo=test_reward_per_photo)
     except ValueError as exc:
         raise HTTPException(400, str(exc))

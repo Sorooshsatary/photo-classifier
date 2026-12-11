@@ -104,6 +104,7 @@ async function loadCompetition() {
   if ($("#set-max-questions")) $("#set-max-questions").value = data.settings.max_active_questions ?? 3;
   if ($("#set-test-reward")) $("#set-test-reward").value = data.settings.test_reward_per_photo ?? 10;
   if ($("#set-show-per-class")) $("#set-show-per-class").checked = Boolean(data.settings.show_per_class_correct);
+  if ($("#set-show-per-class-photos")) $("#set-show-per-class-photos").checked = Boolean(data.settings.show_per_class_photos);
   if ($("#all-reward-per-photo") && document.activeElement !== $("#all-reward-per-photo")) {
     $("#all-reward-per-photo").value = data.settings.test_reward_per_photo ?? 10;
   }
@@ -657,6 +658,7 @@ $("#save-settings").addEventListener("click", async () => {
   if ($("#set-max-questions")) body.append("max_active_questions", $("#set-max-questions").value);
   if ($("#set-test-reward")) body.append("test_reward_per_photo", $("#set-test-reward").value);
   if ($("#set-show-per-class")) body.append("show_per_class_correct", $("#set-show-per-class").checked ? "1" : "0");
+  if ($("#set-show-per-class-photos")) body.append("show_per_class_photos", $("#set-show-per-class-photos").checked ? "1" : "0");
   try {
     await api("/api/competition/settings", { method: "POST", body });
     await loadCompetition();
@@ -1196,10 +1198,12 @@ function renderAllTable(rows) {
   if (!tbl) return;
   const classes = state.comp?.classes || ["دسته ۱", "دسته ۲", "دسته ۳"];
   const showPerClass = Boolean(state.comp?.settings?.show_per_class_correct);
+  const showPerClassPhotos = Boolean(state.comp?.settings?.show_per_class_photos);
+  const perClassPhotoHeader = showPerClassPhotos ? `<th>عکس هر دسته</th>` : "";
   const clsHeaders = showPerClass
     ? classes.map((c, i) => `<th>درست ${escapeHtml(c || `دسته ${i + 1}`)}</th>`).join("")
     : "";
-  const colSpan = 8 + (showPerClass ? classes.length : 0);
+  const colSpan = 7 + (showPerClassPhotos ? 1 : 0) + (showPerClass ? classes.length : 0);
   const scoring = computeAllRunScoring(state.allRunRows);
 
   if ($("#all-floor-info")) {
@@ -1224,11 +1228,12 @@ function renderAllTable(rows) {
   }
 
   tbl.innerHTML = `
-    <thead><tr><th>تیم</th><th>تعداد عکس</th><th>عکس هر دسته</th><th>مدل</th><th>دقت آموزش</th>${clsHeaders}<th>درست / کل تست</th><th>دقت تست</th><th>امتیاز گرفته شده</th></tr></thead>
+    <thead><tr><th>تیم</th><th>تعداد عکس</th>${perClassPhotoHeader}<th>مدل</th><th>دقت آموزش</th>${clsHeaders}<th>درست / کل تست</th><th>دقت تست</th><th>امتیاز گرفته شده</th></tr></thead>
     <tbody>${scoring.computed.map((item) => {
       const r = item.row;
       const pct = r.accuracy == null ? "—" : `${toFa(Math.round(r.accuracy * 1000) / 10)}٪`;
       const perCls = Array.isArray(r.per_class) ? r.per_class.map((c) => toFa(c)).join(" / ") : "—";
+      const perClassPhotoCell = showPerClassPhotos ? `<td>${perCls}</td>` : "";
       const trainAcc = r.train_acc == null ? "—" : `${toFa(Math.round(r.train_acc * 100))}٪`;
       const score = r.scored ? `${toFa(r.correct || 0)} / ${toFa(r.scored)}` : "—";
       const cpc = Array.isArray(r.correct_per_class) ? r.correct_per_class : null;
@@ -1257,7 +1262,7 @@ function renderAllTable(rows) {
       return `<tr>
         <td><b>${escapeHtml(r.group_id)}</b></td>
         <td>${r.photos_total == null ? "—" : toFa(r.photos_total)}</td>
-        <td>${perCls}</td>
+        ${perClassPhotoCell}
         <td>${escapeHtml(r.arch_label || r.arch || "—")}</td>
         <td>${trainAcc}</td>
         ${clsCells}
