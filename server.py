@@ -95,6 +95,7 @@ try:
     competition.rescan_photos()
 except Exception:
     pass
+competition.schedule_excel_backup()
 
 
 def current_user(request: Request) -> str | None:
@@ -465,6 +466,17 @@ def competition_buy_questions(group_id: str = Form(...),
                               price: float | None = Form(None)) -> dict:
     try:
         return competition.buy_questions(group_id, numbers, price)
+    except ValueError as exc:
+        raise HTTPException(400, str(exc))
+
+
+@app.post("/api/competition/questions/{question_id}/submitted")
+def competition_set_question_submitted(
+    question_id: int,
+    submitted: bool = Form(True),
+) -> dict:
+    try:
+        return competition.set_question_submitted(question_id, submitted)
     except ValueError as exc:
         raise HTTPException(400, str(exc))
 

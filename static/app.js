@@ -1574,49 +1574,75 @@ async function loadGroupQuestions() {
     const data = await api(`/api/competition/groups/${encodeURIComponent(sel.value)}/questions`);
     const maxQ = data.max_active_questions ?? 3;
     const active = data.active || [];
+    const submitted = data.submitted || [];
+    const pending = data.pending || [...active, ...submitted];
     const graded = data.graded || [];
     const rate = data.sellback_rate ?? 0.8;
 
     if ($("#q-team-status")) {
       const fullBadge = active.length >= maxQ ? " (سقف پر شده)" : "";
+      const subText = submitted.length ? ` · تحویل‌شده (در انتظار نمره): ${toFa(submitted.length)}` : "";
       $("#q-team-status").textContent =
-        `تیم ${data.group} · موجودی: ${toFa(Math.round(data.cash))} · سوال فعال: ${toFa(active.length)} از ${toFa(maxQ)}${fullBadge} · مجموع نمره سوال‌ها: ${toFa(Math.round(data.total_score * 10) / 10)}`;
+        `تیم ${data.group} · موجودی: ${toFa(Math.round(data.cash))} · سوال فعال: ${toFa(active.length)} از ${toFa(maxQ)}${subText}${fullBadge} · مجموع نمره سوال‌ها: ${toFa(Math.round(data.total_score * 10) / 10)}`;
     }
     if ($("#q-active-summary")) {
-      $("#q-active-summary").textContent = active.length
-        ? `${toFa(active.length)} سوال فعال در انتظار مصحح (حداکثر همزمان: ${toFa(maxQ)})`
-        : `این تیم الان سوال فعالی ندارد (ظرفیت: ${toFa(maxQ)} سوال همزمان).`;
+      if (pending.length) {
+        const subNote = submitted.length ? ` · ${toFa(submitted.length)} تحویل‌شده در انتظار نمره` : "";
+        $("#q-active-summary").textContent =
+          `سوال فعال: ${toFa(active.length)} از ${toFa(maxQ)}${subNote}`;
+      } else {
+        $("#q-active-summary").textContent =
+          `این تیم الان سوال فعالی ندارد (ظرفیت: ${toFa(maxQ)} سوال همزمان).`;
+      }
     }
     if ($("#q-active-list")) {
-      $("#q-active-list").innerHTML = active.map((q) => {
+      $("#q-active-list").innerHTML = pending.map((q) => {
+        const isSub = q.status === "submitted";
         const refund = Math.round(q.bought_price * rate * 10) / 10;
-        return `<div class="q-item" data-qid="${q.id}">
+        const badge = isSub
+          ? `<span class="badge info">تحویل داده شده · جزو فعال نیست</span>`
+          : `<span class="badge free">فعال · قیمت خرید: ${toFa(Math.round(q.bought_price))}</span>`;
+        const subMeta = q.submitted_at ? ` · زمان تحویل: ${fmtLocal(q.submitted_at)}` : "";
+        const sellBtnHtml = isSub
+          ? ""
+          : `<button class="ghost-btn danger q-sell-btn" type="button" data-qid="${q.id}">فروش و حذف (+${toFa(refund)})</button>`;
+        return `<div class="q-item${isSub ? " is-submitted" : ""}" data-qid="${q.id}">
           <div class="q-item-head">
             <b>سوال #${toFa(q.question_number)}</b>
-            <span class="badge free">فعال · قیمت خرید: ${toFa(Math.round(q.bought_price))}</span>
+            ${badge}
           </div>
-          <div class="q-item-meta">زمان خرید: ${fmtLocal(q.bought_at)}</div>
+          <div class="q-item-meta">زمان خرید: ${fmtLocal(q.bought_at)}${subMeta}</div>
+          <label class="q-submitted-toggle">
+            <input class="q-submitted-chk" type="checkbox" data-qid="${q.id}" ${isSub ? "checked" : ""} />
+            <span>تحویل داده شده (جزو فعال حساب نشود)</span>
+          </label>
           <div class="q-item-actions">
             <input class="q-score-input" type="number" min="0" step="0.5" placeholder="نمره مصحح" />
             <button class="primary q-grade-btn" type="button" data-qid="${q.id}">ثبت نمره</button>
-            <button class="ghost-btn danger q-sell-btn" type="button" data-qid="${q.id}">فروش و حذف (+${toFa(refund)})</button>
+            ${sellBtnHtml}
           </div>
         </div>`;
       }).join("") || "";
     }
     if ($("#q-history-table")) {
       $("#q-history-table").innerHTML = `
-        <thead><tr><th>شماره سوال</th><th>وضعیت</th><th>قیمت خرید</th><th>نمره مصحح</th><th>زمان خرید</th><th>زمان نمره‌دهی</th></tr></thead>
-        <tbody>${[...active, ...graded].map((q) => `<tr>
-          <td>#${toFa(q.question_number)}</td>
-          <td>${q.status === "active"
+        <thead><tr><th>شماره سوال</th><th>وضعیت</th><th>قیمت خرید</th><th>نمره مصحح</th><th>زمان خرید</th><th>زمان تحویل</th><th>زمان نمره‌دهی</th></tr></thead>
+        <tbody>${[...pending, ...graded].map((q) => {
+          const badge = q.status === "active"
             ? `<span class="badge free">فعال</span>`
-            : `<span class="badge">نمره‌داده‌شده</span>`}</td>
-          <td>${toFa(Math.round(q.bought_price))}</td>
-          <td>${q.score == null ? "—" : `<b>${toFa(q.score)}</b>`}</td>
-          <td>${fmtLocal(q.bought_at)}</td>
-          <td>${q.graded_at ? fmtLocal(q.graded_at) : "—"}</td>
-        </tr>`).join("") || `<tr><td colspan="6">این تیم هنوز سوالی نخریده است.</td></tr>`}</tbody>`;
+            : q.status === "submitted"
+              ? `<span class="badge info">تحویل داده شده</span>`
+              : `<span class="badge">نمره‌داده‌شده</span>`;
+          return `<tr>
+            <td>#${toFa(q.question_number)}</td>
+            <td>${badge}</td>
+            <td>${toFa(Math.round(q.bought_price))}</td>
+            <td>${q.score == null ? "—" : `<b>${toFa(q.score)}</b>`}</td>
+            <td>${fmtLocal(q.bought_at)}</td>
+            <td>${q.submitted_at ? fmtLocal(q.submitted_at) : "—"}</td>
+            <td>${q.graded_at ? fmtLocal(q.graded_at) : "—"}</td>
+          </tr>`;
+        }).join("") || `<tr><td colspan="7">این تیم هنوز سوالی نخریده است.</td></tr>`}</tbody>`;
     }
   } catch (ex) {
     if ($("#q-active-summary")) $("#q-active-summary").textContent = ex.message;
@@ -1655,6 +1681,33 @@ if ($("#q-buy-btn")) {
 }
 
 if ($("#q-active-list")) {
+  $("#q-active-list").addEventListener("change", async (e) => {
+    const chk = e.target.closest(".q-submitted-chk");
+    if (!chk) return;
+    const err = $("#q-error");
+    err.hidden = true;
+    const submitted = chk.checked;
+    chk.disabled = true;
+    try {
+      const body = new FormData();
+      body.append("submitted", submitted ? "true" : "false");
+      const data = await api(`/api/competition/questions/${chk.dataset.qid}/submitted`, {
+        method: "POST",
+        body,
+      });
+      $("#q-msg").textContent = data.submitted
+        ? `سوال #${toFa(data.question_number)} تحویل داده شد و از سقف سوال‌های فعال کم شد (فعال فعلی: ${toFa(data.active_count)}).`
+        : `تیک تحویل سوال #${toFa(data.question_number)} برداشته شد و دوباره فعال شد (فعال فعلی: ${toFa(data.active_count)}).`;
+      await loadCompetition();
+    } catch (ex) {
+      chk.checked = !submitted;
+      err.hidden = false;
+      err.textContent = ex.message;
+    } finally {
+      chk.disabled = false;
+    }
+  });
+
   $("#q-active-list").addEventListener("click", async (e) => {
     const gradeBtn = e.target.closest(".q-grade-btn");
     const sellBtn = e.target.closest(".q-sell-btn");
@@ -1663,7 +1716,7 @@ if ($("#q-active-list")) {
     if (gradeBtn) {
       const card = gradeBtn.closest(".q-item");
       const scoreInput = card?.querySelector(".q-score-input");
-      const rawScore = (scoreInput?.value ?? "").trim();
+      const rawScore = toEn(scoreInput?.value ?? "").trim();
       if (rawScore === "" || Number(rawScore) < 0 || Number.isNaN(Number(rawScore))) {
         err.hidden = false;
         err.textContent = "نمره معتبر (۰ یا بیشتر) وارد کن.";

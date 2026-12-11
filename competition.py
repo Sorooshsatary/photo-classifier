@@ -16,14 +16,17 @@
 """
 from __future__ import annotations
 
+import atexit
 import contextlib
 import json
 import math
+import os
 import random
 import re
 import shutil
 import sqlite3
 import threading
+import time
 from datetime import datetime, timezone
 from pathlib import Path
 from urllib.parse import quote
@@ -182,6 +185,7 @@ def init_db() -> None:
                 status TEXT NOT NULL DEFAULT 'active',
                 score REAL,
                 bought_at TEXT NOT NULL,
+                submitted_at TEXT,
                 graded_at TEXT);
             """
         )
@@ -203,6 +207,9 @@ def init_db() -> None:
         existing_items = [r[1] for r in conn.execute("PRAGMA table_info(test_run_items)").fetchall()]
         if "test_set" not in existing_items:
             conn.execute("ALTER TABLE test_run_items ADD COLUMN test_set TEXT NOT NULL DEFAULT 'test'")
+        existing_q = [r[1] for r in conn.execute("PRAGMA table_info(questions)").fetchall()]
+        if "submitted_at" not in existing_q:
+            conn.execute("ALTER TABLE questions ADD COLUMN submitted_at TEXT")
         # مهاجرت به خرید چندباره: هر عکس فروخته‌شده قدیمی یک ردیف دارایی می‌شود،
         # بعد ستون‌های مالک/وضعیت روی photos خالی می‌شوند و دیگر منبع حقیقت نیستند.
         migrated = conn.execute(
@@ -302,6 +309,7 @@ def set_settings(**kwargs) -> dict:
                 "ON CONFLICT(key) DO UPDATE SET value=excluded.value",
                 (key, value),
             )
+    schedule_excel_backup()
     return get_settings()
 
 
@@ -375,6 +383,7 @@ def ensure_group(group_id: str, name: str | None = None) -> dict:
     init_db()
     gid = validate_group_id(group_id)
     settings = get_settings()
+    created = False
     with _lock, _connect() as conn:
         # ساخت دوبارهٔ یک تیم حذف‌شده یعنی برگرداندنش: از لیست حذف‌شده‌ها درمی‌آید.
         conn.execute("DELETE FROM deleted_groups WHERE id=?", (gid,))
@@ -387,6 +396,9 @@ def ensure_group(group_id: str, name: str | None = None) -> dict:
                  settings["starting_capital"], _now()),
             )
             row = conn.execute("SELECT * FROM groups WHERE id=?", (gid,)).fetchone()
+            created = True
+    if created:
+        schedule_excel_backup()
     return dict(row)
 
 
@@ -417,6 +429,7 @@ def create_group(group_id: str, name: str | None = None,
             "VALUES(?, ?, ?, ?, ?)",
             (gid, (name or "").strip() or gid, start_cap, start_cap, _now()),
         )
+    schedule_excel_backup()
     return group_portfolio(gid)
 
 
@@ -449,6 +462,7 @@ def delete_group(group_id: str) -> dict:
             (gid, _now()),
         )
     shutil.rmtree(dataset_dir, ignore_errors=True)
+    schedule_excel_backup()
     return {"deleted": gid}
 
 
@@ -527,7 +541,8 @@ def buy_test_photos(group_id: str, numbers_text: str,
                 (gid, item["number"], unit_price, cash, item["file"], _now()),
             )
             bought.append({**item, "price_paid": unit_price})
-        return {"group": gid, "bought": bought, "total": total, "cash_after": cash}
+    schedule_excel_backup()
+    return {"group": gid, "bought": bought, "total": total, "cash_after": cash}
 
 
 def list_bought_test_photos(group_id: str) -> list[dict]:
@@ -778,6 +793,7 @@ def set_photo_price(number: int, price: float) -> dict:
         if conn.execute("SELECT 1 FROM photos WHERE number=?", (int(number),)).fetchone() is None:
             raise ValueError(f"عکس شماره {number} در all-photo پیدا نشد.")
         conn.execute("UPDATE photos SET price=? WHERE number=?", (float(price), int(number)))
+    schedule_excel_backup()
     return get_photo(number)
 
 
@@ -843,8 +859,9 @@ def buy_photos(group_id: str, numbers_text: str, class_index: int = 0,
                         group["id"], photo["number"], holding_id, source, effective_cls, copied_paths
                     )
                     bought.append({**photo, "price_paid": price, "class_index": effective_cls})
-                return {"group": group["id"], "bought": bought, "total": total,
-                        "cash_after": cash}
+            schedule_excel_backup()
+            return {"group": group["id"], "bought": bought, "total": total,
+                    "cash_after": cash}
         except Exception:
             _unlink_paths(copied_paths)
             raise
@@ -1031,18 +1048,19 @@ def buy_random_from_pool(
                             "image_url": f"/api/competition/photos/{num}/image",
                         })
 
-                return {
-                    "group": group["id"],
-                    "pool_id": spec.pool_id,
-                    "pool_label": spec.label,
-                    "unit_price": unit_price,
-                    "total": total,
-                    "cash_after": cash,
-                    "real_count": real_count,
-                    "fake_count": fake_count,
-                    "remaining_in_pool": len(available) - count,
-                    "drawn": drawn_results,
-                }
+            schedule_excel_backup()
+            return {
+                "group": group["id"],
+                "pool_id": spec.pool_id,
+                "pool_label": spec.label,
+                "unit_price": unit_price,
+                "total": total,
+                "cash_after": cash,
+                "real_count": real_count,
+                "fake_count": fake_count,
+                "remaining_in_pool": len(available) - count,
+                "drawn": drawn_results,
+            }
         except Exception:
             _unlink_paths(copied_paths)
             raise
@@ -1092,12 +1110,13 @@ def sell_photos(group_id: str, numbers_text: str) -> dict:
                 sold.append({"number": number, "price": price})
         # حذف فایل‌ها فقط پس از ثبت نهایی تراکنش دیتابیس انجام می‌شود
         _unlink_paths(files_to_remove)
+    schedule_excel_backup()
     return {"group": group["id"], "sold": sold, "total": total,
             "cash_after": cash, "sellback_rate": rate}
 
 
 def list_group_questions(group_id: str) -> dict:
-    """فهرست سوال‌های فعال و نمره‌داده‌شده یک تیم."""
+    """فهرست سوال‌های فعال، تحویل‌داده‌شده و نمره‌داده‌شده یک تیم."""
     init_db()
     gid = validate_group_id(group_id)
     settings = get_settings()
@@ -1108,6 +1127,7 @@ def list_group_questions(group_id: str) -> dict:
             (gid,),
         ).fetchall()
     active = []
+    submitted = []
     graded = []
     for r in rows:
         item = {
@@ -1118,12 +1138,16 @@ def list_group_questions(group_id: str) -> dict:
             "status": r["status"],
             "score": float(r["score"]) if r["score"] is not None else None,
             "bought_at": r["bought_at"],
+            "submitted_at": r["submitted_at"] if "submitted_at" in r.keys() else None,
             "graded_at": r["graded_at"],
         }
         if item["status"] == "active":
             active.append(item)
+        elif item["status"] == "submitted":
+            submitted.append(item)
         else:
             graded.append(item)
+    pending = sorted(active + submitted, key=lambda q: q["id"], reverse=True)
     return {
         "group": gid,
         "cash": float(group["cash"]),
@@ -1131,9 +1155,12 @@ def list_group_questions(group_id: str) -> dict:
         "sellback_rate": settings["sellback_rate"],
         "max_active_questions": int(settings["max_active_questions"]),
         "active_count": len(active),
+        "submitted_count": len(submitted),
         "graded_count": len(graded),
         "total_score": sum(float(q["score"] or 0) for q in graded),
         "active": active,
+        "submitted": submitted,
+        "pending": pending,
         "graded": graded,
     }
 
@@ -1143,7 +1170,7 @@ def buy_questions(
     numbers_text: str = "",
     price_override: float | None = None,
 ) -> dict:
-    """خرید سوال برای یک تیم با رعایت سقف سوال‌های فعال همزمان."""
+    """خرید سوال برای یک تیم با رعایت سقف سوال‌های فعال همزمان (سوال‌های تحویل‌داده‌شده جزو فعال حساب نمی‌شوند)."""
     gid = validate_group_id(group_id)
     init_db()
     settings = get_settings()
@@ -1163,7 +1190,11 @@ def buy_questions(
             "SELECT question_number FROM questions WHERE group_id=? AND status='active'",
             (gid,),
         ).fetchall()
-        active_numbers = {int(r["question_number"]) for r in active_rows}
+        pending_rows = conn.execute(
+            "SELECT question_number FROM questions WHERE group_id=? AND status IN ('active', 'submitted')",
+            (gid,),
+        ).fetchall()
+        pending_numbers = {int(r["question_number"]) for r in pending_rows}
         active_count = len(active_rows)
 
         if raw_text:
@@ -1171,9 +1202,9 @@ def buy_questions(
             if not numbers:
                 raise ValueError("شماره سوال نامعتبر است.")
             for num in numbers:
-                if num in active_numbers:
+                if num in pending_numbers:
                     raise ValueError(
-                        f"سوال شماره {num} هم‌اکنون در سوال‌های فعال این تیم است."
+                        f"سوال شماره {num} هم‌اکنون در سوال‌های فعال یا تحویل‌داده‌شده این تیم است."
                     )
         else:
             max_num = conn.execute(
@@ -1220,6 +1251,7 @@ def buy_questions(
                 "bought_at": now,
             })
 
+    schedule_excel_backup()
     return {
         "group": gid,
         "bought": bought,
@@ -1230,8 +1262,67 @@ def buy_questions(
     }
 
 
+def set_question_submitted(question_id: int, submitted: bool = True) -> dict:
+    """علامت‌گذاری سوال به‌عنوان تحویل‌داده‌شده (یا برگرداندن به فعال) تا جزو سقف سوال‌های فعال حساب نشود."""
+    init_db()
+    settings = get_settings()
+    max_active = int(settings["max_active_questions"])
+    is_sub = bool(submitted)
+    with _lock, _connect() as conn:
+        row = conn.execute(
+            "SELECT * FROM questions WHERE id=?", (int(question_id),)
+        ).fetchone()
+        if row is None:
+            raise ValueError("سوال پیدا نشد.")
+        if row["status"] == "graded":
+            raise ValueError("این سوال قبلاً نمره‌دهی شده است.")
+        gid = row["group_id"]
+        qnum = int(row["question_number"])
+        if is_sub:
+            sub_at = (row["submitted_at"] if "submitted_at" in row.keys() else None) or _now()
+            new_status = "submitted"
+            conn.execute(
+                "UPDATE questions SET status='submitted', submitted_at=? WHERE id=?",
+                (sub_at, int(question_id)),
+            )
+        else:
+            if row["status"] == "submitted":
+                active_cnt_cur = conn.execute(
+                    "SELECT COUNT(*) FROM questions WHERE group_id=? AND status='active'",
+                    (gid,),
+                ).fetchone()[0]
+                if int(active_cnt_cur) >= max_active:
+                    raise ValueError(
+                        f"سقف سوال‌های فعال همزمان ({max_active}) پر است؛ نمی‌توان به حالت فعال برگرداند."
+                    )
+            sub_at = None
+            new_status = "active"
+            conn.execute(
+                "UPDATE questions SET status='active', submitted_at=NULL WHERE id=?",
+                (int(question_id),),
+            )
+        counts_row = conn.execute(
+            "SELECT "
+            "SUM(CASE WHEN status='active' THEN 1 ELSE 0 END) AS active_cnt, "
+            "SUM(CASE WHEN status='submitted' THEN 1 ELSE 0 END) AS submitted_cnt "
+            "FROM questions WHERE group_id=?",
+            (gid,),
+        ).fetchone()
+    schedule_excel_backup()
+    return {
+        "id": int(question_id),
+        "group": gid,
+        "question_number": qnum,
+        "status": new_status,
+        "submitted": is_sub,
+        "submitted_at": sub_at,
+        "active_count": int(counts_row["active_cnt"] or 0),
+        "submitted_count": int(counts_row["submitted_cnt"] or 0),
+    }
+
+
 def grade_question(question_id: int, score: float) -> dict:
-    """ثبت نمره مصحح برای یک سوال فعال؛ نمره به موجودی تیم اضافه می‌شود و ظرفیت آزاد می‌شود."""
+    """ثبت نمره مصحح برای یک سوال فعال یا تحویل‌داده‌شده؛ نمره به موجودی تیم اضافه می‌شود."""
     score_val = float(score)
     if not math.isfinite(score_val) or score_val < 0:
         raise ValueError("نمره نمی‌تواند منفی یا نامعتبر باشد.")
@@ -1242,7 +1333,7 @@ def grade_question(question_id: int, score: float) -> dict:
         ).fetchone()
         if row is None:
             raise ValueError("سوال پیدا نشد.")
-        if row["status"] != "active":
+        if row["status"] not in ("active", "submitted"):
             raise ValueError("این سوال قبلاً نمره‌دهی شده است.")
         gid = row["group_id"]
         group = _group_row(conn, gid)
@@ -1259,6 +1350,7 @@ def grade_question(question_id: int, score: float) -> dict:
             "balance_after, note, created_at) VALUES(?, ?, 'grade_question', ?, ?, ?, ?)",
             (gid, qnum, score_val, cash, f"نمره مصحح به سوال #{qnum}: {score_val:g}", now),
         )
+    schedule_excel_backup()
     return {
         "id": int(question_id),
         "group": gid,
@@ -1279,6 +1371,8 @@ def sell_question(question_id: int) -> dict:
         ).fetchone()
         if row is None:
             raise ValueError("سوال پیدا نشد.")
+        if row["status"] == "submitted":
+            raise ValueError("این سوال تحویل داده شده است؛ برای فروش ابتدا تیک تحویل را بردارید.")
         if row["status"] != "active":
             raise ValueError("فقط سوال‌های فعال قابل فروش و حذف هستند.")
         gid = row["group_id"]
@@ -1293,6 +1387,7 @@ def sell_question(question_id: int) -> dict:
             "balance_after, note, created_at) VALUES(?, ?, 'sell_question', ?, ?, ?, ?)",
             (gid, qnum, refund, cash, f"فروش و حذف سوال #{qnum}", _now()),
         )
+    schedule_excel_backup()
     return {
         "deleted": int(question_id),
         "group": gid,
@@ -1325,6 +1420,7 @@ def adjust_manual_score(group_id: str, delta: float, note: str = "") -> dict:
             "balance_after, note, created_at) VALUES(?, 0, ?, ?, ?, ?, ?)",
             (gid, tx_type, amount, cash_after, tx_note, now),
         )
+    schedule_excel_backup()
     return {
         "id": int(cur.lastrowid),
         "group": gid,
@@ -1478,6 +1574,7 @@ def award_test_scores(items: list[dict], reward_per_photo: float) -> dict:
             (str(reward_val),),
         )
 
+    schedule_excel_backup()
     return {
         "reward_per_photo": reward_val,
         "min_correct": min_correct,
@@ -1540,6 +1637,7 @@ def group_portfolio(group_id: str) -> dict:
         q_row = conn.execute(
             "SELECT "
             "SUM(CASE WHEN status='active' THEN 1 ELSE 0 END) AS active_cnt, "
+            "SUM(CASE WHEN status='submitted' THEN 1 ELSE 0 END) AS submitted_cnt, "
             "SUM(CASE WHEN status='graded' THEN 1 ELSE 0 END) AS graded_cnt, "
             "COALESCE(SUM(CASE WHEN status='graded' THEN score ELSE 0 END), 0) AS score_sum "
             "FROM questions WHERE group_id=?",
@@ -1569,6 +1667,7 @@ def group_portfolio(group_id: str) -> dict:
         "best_correct_per_class": best_correct_per_class,
         "best_scored_per_class": best_scored_per_class,
         "active_questions_count": int(q_row["active_cnt"] or 0),
+        "submitted_questions_count": int(q_row["submitted_cnt"] or 0),
         "graded_questions_count": int(q_row["graded_cnt"] or 0),
         "question_score_total": float(q_row["score_sum"] or 0),
         "ledger": [dict(r) for r in ledger],
@@ -1750,6 +1849,7 @@ def record_test_run(group_id: str | None, model: str, results: list[dict],
                  r.get("label", "?"), r.get("index"), r.get("truth"),
                  r.get("confidence"), r.get("test_set") or "test"),
             )
+    schedule_excel_backup()
     return {"id": run_id, "group_id": group_id, "model": model,
             "total": len(results), "counts": counts, "accuracy": accuracy,
             "correct": correct, "scored": scored, "epochs": epochs,
@@ -1792,18 +1892,163 @@ def list_test_runs(limit: int = 20) -> list[dict]:
     return out
 
 
-def export_xlsx(path: Path) -> Path:
+_backup_lock = threading.Lock()
+_backup_cv = threading.Condition()
+_backup_dirty = False
+_backup_target: tuple[Path, Path] | None = None
+_backup_worker_started = False
+
+
+def _collect_backup_sheets() -> dict[str, tuple[list[str], list[list]]]:
+    boards = leaderboard()
+    events = list_all_events(limit=None)
+    with _connect() as conn:
+        questions_rows = conn.execute(
+            "SELECT id, group_id, question_number, bought_price, status, score, "
+            "bought_at, submitted_at, graded_at FROM questions ORDER BY id DESC"
+        ).fetchall()
+        runs_rows = conn.execute(
+            "SELECT id, group_id, model, test_set, epochs, correct, scored, total, "
+            "accuracy, avg_confidence, awarded_score, awarded_reward_per_photo, "
+            "awarded_at, created_at FROM test_runs ORDER BY id DESC"
+        ).fetchall()
+        draws_rows = conn.execute(
+            "SELECT id, group_id, pool_id, slot, is_fake, photo_number, fake_file, "
+            "bought_price, drawn_at FROM pool_draws ORDER BY id DESC"
+        ).fetchall()
+        bought_test_rows = conn.execute(
+            "SELECT id, group_id, file, bought_price, bought_at "
+            "FROM bought_test_photos ORDER BY id DESC"
+        ).fetchall()
+        settings_rows = conn.execute(
+            "SELECT key, value FROM settings ORDER BY key"
+        ).fetchall()
+
+    teams_rows = []
+    holdings_rows = []
+    for b in boards:
+        per_cls = [0, 0, 0]
+        for h in b["holdings"]:
+            idx = int(h.get("class_index") or 0)
+            if 0 <= idx < 3:
+                per_cls[idx] += int(h.get("quantity") or 0)
+            holdings_rows.append([
+                h["number"],
+                b["id"],
+                h["quantity"],
+                h["bought_price"],
+                idx,
+                h["filename"],
+            ])
+        teams_rows.append([
+            b.get("rank"),
+            b["id"],
+            b["name"],
+            b["cash"],
+            b["holdings_count"],
+            per_cls[0],
+            per_cls[1],
+            per_cls[2],
+            b["holdings_value"],
+            b["net_worth"],
+            b["total_spent"],
+            b["total_earned_sell"],
+            b["best_accuracy"],
+            b.get("best_correct"),
+            b.get("best_scored"),
+            b.get("best_awarded_score"),
+            b.get("active_questions_count"),
+            b.get("graded_questions_count"),
+            b.get("question_score_total"),
+        ])
+
+    events_rows = [
+        [
+            ev["id"],
+            ev["group_id"],
+            ev["type_label"],
+            ev["type"],
+            ev["item_label"],
+            ev["item_number"],
+            ev["class_index"],
+            1 if ev["is_fake"] else 0,
+            ev["price"],
+            ev["cash_delta"],
+            ev["balance_after"],
+            ev["note"],
+            ev["created_at"],
+        ]
+        for ev in events
+    ]
+
+    return {
+        "گروه‌ها": (
+            [
+                "رتبه", "گروه", "نام", "موجودی نقد", "تعداد عکس",
+                "عکس دسته ۰", "عکس دسته ۱", "عکس دسته ۲", "ارزش دارایی",
+                "ارزش خالص", "کل خرید", "کل فروش", "بهترین دقت تست",
+                "درست تست", "کل تست", "امتیاز ثبت‌شده تست",
+                "سوال فعال", "سوال نمره‌داده‌شده", "مجموع نمره سوال",
+            ],
+            teams_rows,
+        ),
+        "دارایی‌ها": (
+            ["شماره عکس", "مالک", "تعداد", "قیمت خرید", "دسته", "فایل"],
+            holdings_rows,
+        ),
+        "اتفاق‌ها و تراکنش‌ها": (
+            [
+                "شناسه", "گروه", "نوع اتفاق", "کد نوع", "مورد", "شماره",
+                "دسته", "فیک", "مبلغ / امتیاز", "تغییر موجودی",
+                "موجودی بعد", "توضیحات", "تاریخ",
+            ],
+            events_rows,
+        ),
+        "سوال‌ها": (
+            [
+                "شناسه", "گروه", "شماره سوال", "قیمت خرید", "وضعیت",
+                "نمره", "زمان خرید", "زمان تحویل", "زمان نمره‌دهی",
+            ],
+            [list(r) for r in questions_rows],
+        ),
+        "نتایج تست‌ها": (
+            [
+                "شناسه", "گروه", "مدل", "مجموعه تست", "دور آموزش", "درست",
+                "دارای برچسب", "کل", "دقت", "میانگین اطمینان",
+                "امتیاز ثبت‌شده", "پاداش هر عکس", "زمان ثبت امتیاز", "تاریخ",
+            ],
+            [list(r) for r in runs_rows],
+        ),
+        "قرعه‌کشی‌های تصادفی": (
+            [
+                "شناسه", "گروه", "دسته تصادفی", "جایگاه", "فیک",
+                "شماره عکس", "فایل فیک", "قیمت", "تاریخ",
+            ],
+            [list(r) for r in draws_rows],
+        ),
+        "عکس‌های تست": (
+            ["شناسه", "گروه", "فایل", "قیمت خرید", "تاریخ"],
+            [list(r) for r in bought_test_rows],
+        ),
+        "تنظیمات": (
+            ["کلید", "مقدار"],
+            [list(r) for r in settings_rows],
+        ),
+    }
+
+
+def _write_workbook_atomic(path: Path, sheets: dict[str, tuple[list[str], list[list]]]) -> None:
     from openpyxl import Workbook
     from openpyxl.styles import Font, PatternFill
 
-    boards = leaderboard()
     wb = Workbook()
     header_fill = PatternFill("solid", fgColor="E8C07A")
     header_font = Font(bold=True)
 
-    def sheet(title: str, headers: list[str], rows: list[list]):
-        ws = wb.active if title == "گروه‌ها" else wb.create_sheet(title)
+    for idx, (title, (headers, rows)) in enumerate(sheets.items()):
+        ws = wb.active if idx == 0 else wb.create_sheet(title)
         ws.title = title
+        ws.views.sheetView[0].rightToLeft = True
         ws.append(headers)
         for cell in ws[1]:
             cell.font = header_font
@@ -1811,21 +2056,114 @@ def export_xlsx(path: Path) -> Path:
         for row in rows:
             ws.append(row)
         for col in ws.columns:
-            ws.column_dimensions[col[0].column_letter].width = 18
+            max_len = max((len(str(c.value or "")) for c in col), default=10)
+            ws.column_dimensions[col[0].column_letter].width = max(14, min(42, max_len + 4))
 
-    sheet("گروه‌ها",
-          ["گروه", "موجودی نقد", "تعداد عکس", "ارزش دارایی", "ارزش خالص",
-           "کل خرید", "کل فروش", "بهترین دقت تست"],
-          [[b["id"], b["cash"], b["holdings_count"], b["holdings_value"],
-            b["net_worth"], b["total_spent"], b["total_earned_sell"],
-            b["best_accuracy"]] for b in boards])
-    sheet("دارایی‌ها", ["شماره عکس", "مالک", "تعداد", "قیمت خرید", "دسته", "فایل"],
-          [[h["number"], b["id"], h["quantity"], h["bought_price"], h["class_index"],
-            h["filename"]]
-           for b in boards for h in b["holdings"]])
-    sheet("دفتر خرید و فروش",
-          ["گروه", "شماره عکس", "نوع", "قیمت", "موجودی بعد", "تاریخ"],
-          [[t["group_id"], t["photo_number"], t["type"], t["price"],
-            t["balance_after"], t["created_at"]] for t in ledger(limit=5000)])
-    wb.save(path)
+    path.parent.mkdir(parents=True, exist_ok=True)
+    tmp_path = path.with_name(f".{path.stem}_{threading.get_ident()}.tmp.xlsx")
+    try:
+        wb.save(tmp_path)
+        wb.close()
+        os.replace(tmp_path, path)
+    finally:
+        try:
+            wb.close()
+        except Exception:
+            pass
+        if tmp_path.exists():
+            tmp_path.unlink(missing_ok=True)
+
+
+def _write_backup_files(data_dir: Path, db_path: Path) -> list[Path]:
+    if not db_path.exists() or db_path != DB_PATH or data_dir != DATA_DIR:
+        return []
+    sheets = _collect_backup_sheets()
+    backup_dir = data_dir / "backups"
+    targets: list[tuple[Path, dict[str, tuple[list[str], list[list]]]]] = [
+        (backup_dir / "competition_backup.xlsx", sheets),
+        (backup_dir / "teams.xlsx", {"گروه‌ها": sheets["گروه‌ها"]}),
+        (backup_dir / "holdings.xlsx", {"دارایی‌ها": sheets["دارایی‌ها"]}),
+        (backup_dir / "events.xlsx", {"اتفاق‌ها و تراکنش‌ها": sheets["اتفاق‌ها و تراکنش‌ها"]}),
+        (backup_dir / "questions.xlsx", {"سوال‌ها": sheets["سوال‌ها"]}),
+        (backup_dir / "test_runs.xlsx", {"نتایج تست‌ها": sheets["نتایج تست‌ها"]}),
+        (backup_dir / "pool_draws.xlsx", {"قرعه‌کشی‌های تصادفی": sheets["قرعه‌کشی‌های تصادفی"]}),
+    ]
+    written: list[Path] = []
+    for target_path, subset in targets:
+        try:
+            _write_workbook_atomic(target_path, subset)
+            written.append(target_path)
+        except OSError:
+            # اگر فایل اکسل در ویندوز توسط کاربر باز و قفل باشد، بقیه فایل‌ها همچنان آپدیت شوند
+            continue
+    return written
+
+
+def sync_excel_backups() -> list[Path]:
+    """همگام‌سازی فوری تمام فایل‌های اکسل بکاپ در data/backups/ از روی دیتابیس."""
+    init_db()
+    with _backup_lock:
+        return _write_backup_files(DATA_DIR, DB_PATH)
+
+
+def flush_excel_backups() -> None:
+    global _backup_dirty
+    with _backup_cv:
+        _backup_dirty = False
+        target = _backup_target or (DATA_DIR, DB_PATH)
+    if target[1].exists() and target[1] == DB_PATH:
+        with _backup_lock:
+            try:
+                _write_backup_files(target[0], target[1])
+            except (OSError, sqlite3.Error):
+                pass
+
+
+def _excel_backup_worker() -> None:
+    global _backup_dirty
+    while True:
+        with _backup_cv:
+            while not _backup_dirty:
+                _backup_cv.wait()
+            _backup_cv.wait(timeout=0.2)
+            _backup_dirty = False
+            target = _backup_target or (DATA_DIR, DB_PATH)
+        data_dir, db_path = target
+        if not db_path.exists() or db_path != DB_PATH or data_dir != DATA_DIR:
+            continue
+        with _backup_lock:
+            try:
+                _write_backup_files(data_dir, db_path)
+            except (OSError, sqlite3.Error):
+                pass
+
+
+def schedule_excel_backup() -> None:
+    """زمان‌بندی بکاپ غیرمسدودکننده در اکسل‌های data/backups/ پس از تغییر دیتابیس."""
+    global _backup_dirty, _backup_target, _backup_worker_started
+    with _backup_cv:
+        _backup_dirty = True
+        _backup_target = (DATA_DIR, DB_PATH)
+        if not _backup_worker_started:
+            _backup_worker_started = True
+            threading.Thread(
+                target=_excel_backup_worker,
+                name="excel-backup-worker",
+                daemon=True,
+            ).start()
+        _backup_cv.notify_all()
+
+
+# openpyxl را قبل از ثبت atexit وارد می‌کنیم تا هنگام خروج برنامه،
+# flush_excel_backups پیش از پاک‌سازی داخلی openpyxl اجرا شود.
+import openpyxl as _openpyxl  # noqa: F401,E402
+
+atexit.register(flush_excel_backups)
+
+
+def export_xlsx(path: Path) -> Path:
+    init_db()
+    sheets = _collect_backup_sheets()
+    with _backup_lock:
+        _write_workbook_atomic(path, sheets)
     return path
