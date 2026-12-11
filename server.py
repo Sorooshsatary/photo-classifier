@@ -89,9 +89,8 @@ app.add_middleware(
     https_only=False,
 )
 
-# مرجع داده مسابقه: SQLite — بدون گوگل‌شیت. گروه‌ها از حساب‌ها ساخته می‌شوند.
+# مرجع داده مسابقه: SQLite — بدون گوگل‌شیت. تیم‌ها به‌صورت دستی ساخته می‌شوند (بدون تیم پیش‌فرض).
 competition.init_db()
-competition.ensure_groups(list(USERS.keys()))
 try:
     competition.rescan_photos()
 except Exception:
