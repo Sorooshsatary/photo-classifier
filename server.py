@@ -376,7 +376,9 @@ def competition_settings(starting_capital: float | None = Form(None),
                          pool1_price: float | None = Form(None),
                          pool2_price: float | None = Form(None),
                          test_photo_price: float | None = Form(None),
-                         sellback_rate: float | None = Form(None)) -> dict:
+                         sellback_rate: float | None = Form(None),
+                         question_price: float | None = Form(None),
+                         max_active_questions: int | None = Form(None)) -> dict:
     try:
         return competition.set_settings(starting_capital=starting_capital,
                                         default_photo_price=default_photo_price,
@@ -384,7 +386,9 @@ def competition_settings(starting_capital: float | None = Form(None),
                                         pool1_price=pool1_price,
                                         pool2_price=pool2_price,
                                         test_photo_price=test_photo_price,
-                                        sellback_rate=sellback_rate)
+                                        sellback_rate=sellback_rate,
+                                        question_price=question_price,
+                                        max_active_questions=max_active_questions)
     except ValueError as exc:
         raise HTTPException(400, str(exc))
 
@@ -441,10 +445,51 @@ def competition_sell(group_id: str = Form(...), numbers: str = Form(...)) -> dic
         raise HTTPException(400, str(exc))
 
 
+@app.get("/api/competition/groups/{group_id}/questions")
+def competition_group_questions(group_id: str) -> dict:
+    gid = _require_valid_group_id(group_id)
+    try:
+        return competition.list_group_questions(gid)
+    except ValueError as exc:
+        raise HTTPException(404, str(exc))
+
+
+@app.post("/api/competition/questions/buy")
+def competition_buy_questions(group_id: str = Form(...),
+                              numbers: str = Form(""),
+                              price: float | None = Form(None)) -> dict:
+    try:
+        return competition.buy_questions(group_id, numbers, price)
+    except ValueError as exc:
+        raise HTTPException(400, str(exc))
+
+
+@app.post("/api/competition/questions/{question_id}/grade")
+def competition_grade_question(question_id: int, score: float = Form(...)) -> dict:
+    try:
+        return competition.grade_question(question_id, score)
+    except ValueError as exc:
+        raise HTTPException(400, str(exc))
+
+
+@app.post("/api/competition/questions/{question_id}/sell")
+def competition_sell_question(question_id: int) -> dict:
+    try:
+        return competition.sell_question(question_id)
+    except ValueError as exc:
+        raise HTTPException(400, str(exc))
+
+
 @app.get("/api/competition/ledger")
 def competition_ledger(group_id: str | None = None, limit: int = 200) -> dict:
     gid = _require_valid_group_id(group_id) if group_id else None
     return {"items": competition.ledger(gid, limit)}
+
+
+@app.get("/api/competition/events")
+def competition_events(group_id: str | None = None, limit: int | None = None) -> dict:
+    gid = _require_valid_group_id(group_id) if group_id else None
+    return {"items": competition.list_all_events(gid, limit)}
 
 
 @app.get("/api/competition/leaderboard")
@@ -597,6 +642,8 @@ def _evaluate_test_files(
     results = model.predict_paths(files, should_stop=should_stop)
     correct = 0
     scored = 0
+    correct_per_class = [0] * len(model.class_names)
+    scored_per_class = [0] * len(model.class_names)
     for path, row in zip(files, results):
         # برچسب واقعی فقط وقتی هست که عکس تست داخل زیرپوشه دسته باشد
         parent = path.parent.name
@@ -619,8 +666,12 @@ def _evaluate_test_files(
         row["truth"] = truth
         if truth is not None and row.get("index", -1) >= 0:
             scored += 1
+            if 0 <= truth < len(scored_per_class):
+                scored_per_class[truth] += 1
             if row["index"] == truth:
                 correct += 1
+                if 0 <= truth < len(correct_per_class):
+                    correct_per_class[truth] += 1
         if with_thumbs:
             try:
                 row["thumb"] = _thumb_data_url(Image.open(path).convert("RGB"))
@@ -636,7 +687,10 @@ def _evaluate_test_files(
             counts[row["label"]] = counts.get(row["label"], 0) + 1
     return {"results": results, "counts": counts, "classes": model.class_names,
             "model": model_label, "accuracy": accuracy,
-            "scored": scored, "correct": correct, "run": run}
+            "scored": scored, "correct": correct,
+            "correct_per_class": correct_per_class,
+            "scored_per_class": scored_per_class,
+            "run": run}
 
 
 @app.post("/api/competition/test-folder")
@@ -766,6 +820,8 @@ def competition_run_all(
                     "train_loss": float(metrics.get("loss") or 0.0),
                     "correct": ev["correct"],
                     "scored": ev["scored"],
+                    "correct_per_class": ev["correct_per_class"],
+                    "scored_per_class": ev["scored_per_class"],
                     "accuracy": ev["accuracy"],
                 })
                 run_all_state["completed"] = idx

@@ -1,4 +1,8 @@
 const toFa = (n) => String(n).replace(/\d/g, (d) => "۰۱۲۳۴۵۶۷۸۹"[d]);
+const toEn = (s) =>
+  String(s || "")
+    .replace(/[۰-۹]/g, (d) => "۰۱۲۳۴۵۶۷۸۹".indexOf(d))
+    .replace(/[٠-٩]/g, (d) => "٠١٢٣٤٥٦٧٨٩".indexOf(d));
 const $ = (sel) => document.querySelector(sel);
 
 const state = {
@@ -6,9 +10,15 @@ const state = {
   compPhotos: [],
   compGroups: [],
   compHoldings: [],
+  compEvents: [],
   photoSearch: "",
   leaderSearch: "",
   boughtSearch: "",
+  boughtTypeFilter: "",
+  boughtGroupFilter: "",
+  boughtSortKey: "id",
+  boughtSortDir: "desc",
+  boughtLimit: 250,
   testPhotos: [],
   activeSingleRun: null,
   activeRunAllPoll: false,
@@ -86,6 +96,12 @@ async function loadCompetition() {
   $("#set-price").value = data.settings.custom_photo_price ?? data.settings.default_photo_price ?? 60;
   if ($("#set-test-price")) $("#set-test-price").value = data.settings.test_photo_price ?? 100;
   $("#set-sellback").value = data.settings.sellback_rate;
+  if ($("#set-question-price")) $("#set-question-price").value = data.settings.question_price ?? 10;
+  if ($("#set-max-questions")) $("#set-max-questions").value = data.settings.max_active_questions ?? 3;
+  if ($("#q-price-label")) {
+    const qp = data.settings.question_price ?? 10;
+    $("#q-price-label").firstChild.textContent = `قیمت هر سوال (خالی = ${toFa(Math.round(qp))})\n              `;
+  }
   const groups = await api("/api/competition/groups");
   state.compGroups = groups.groups || [];
   // نوار ۶ آماره بالای صفحه — مثل اسپیس
@@ -97,7 +113,9 @@ async function loadCompetition() {
   $("#stat-worth").textContent = toFa(Math.round(totalWorth));
   const opts = state.compGroups.map((g) => `<option value="${escapeHtml(g.id)}">${escapeHtml(g.id)}</option>`).join("");
   setSelectOptions($("#buy-group"), opts);
+  if ($("#q-group")) setSelectOptions($("#q-group"), opts);
   if ($("#buy-test-group")) setSelectOptions($("#buy-test-group"), opts);
+  if ($("#bought-group-filter")) setSelectOptions($("#bought-group-filter"), `<option value="">همه تیم‌ها</option>` + opts, "");
   setSelectOptions($("#detail-group"), opts);
   setSelectOptions($("#test-group"), `<option value="">مدل سراسری</option>` + opts, "");
   setSelectOptions($("#run-group"), opts);
@@ -105,6 +123,7 @@ async function loadCompetition() {
     showRunDataset(false);
     loadBoughtTestPhotos();
     refreshBuyPoolInfo();
+    loadGroupQuestions();
   }
   syncBuyModeUI();
   $("#buy-class").innerHTML = (data.classes || []).map((n, i) => `<option value="${i}">${escapeHtml(n)}</option>`).join("");
@@ -115,11 +134,13 @@ async function loadCompetition() {
   }
   renderLeaderboard();
   loadAllRunChart();
-  const photos = await api("/api/competition/photos");
+  const [photos, eventsRes] = await Promise.all([
+    api("/api/competition/photos"),
+    api("/api/competition/events"),
+  ]);
   state.compPhotos = photos.photos || [];
   renderPhotos();
-  const holdings = await api("/api/competition/holdings");
-  state.compHoldings = holdings.holdings || [];
+  state.compEvents = eventsRes.items || [];
   renderBoughtPhotos();
   await loadTestset();
   const ledger = await api("/api/competition/ledger?limit=100");
@@ -131,7 +152,7 @@ function renderLeaderboard() {
   const groups = state.compGroups.filter((g) => !q || String(g.id).includes(q));
   $("#leader-table").innerHTML = groups.map((g) => `<div class="leader-row">
       <span class="rank-circle${g.rank <= 3 ? " top" : ""}">${toFa(g.rank)}</span>
-      <div class="leader-main"><b>${escapeHtml(g.id)}</b><span>نقد: ${toFa(Math.round(g.cash))} · عکس: ${toFa(g.holdings_count)} · ارزش عکس‌ها: ${toFa(Math.round(g.holdings_value))}${g.best_accuracy == null ? "" : " · دقت: " + toFa(Math.round(g.best_accuracy * 100)) + "٪"}</span></div>
+      <div class="leader-main"><b>${escapeHtml(g.id)}</b><span>نقد: ${toFa(Math.round(g.cash))} · عکس: ${toFa(g.holdings_count)} · ارزش عکس‌ها: ${toFa(Math.round(g.holdings_value))}${g.active_questions_count ? " · سوال فعال: " + toFa(g.active_questions_count) : ""}${g.best_accuracy == null ? "" : " · دقت: " + toFa(Math.round(g.best_accuracy * 100)) + "٪"}</span></div>
       <div class="leader-worth"><span>ارزش خالص</span><b>${toFa(Math.round(g.net_worth))}</b></div>
       <button class="mini danger leader-del" type="button" data-del-group="${escapeHtml(g.id)}">حذف</button>
     </div>`).join("") || `<div class="leader-row">تیمی پیدا نشد.</div>`;
@@ -182,18 +203,151 @@ function renderPhotos() {
   }
 }
 
+function eventTypeBadge(ev) {
+  switch (ev.type) {
+    case "buy": return `<span class="badge free">خرید سفارشی</span>`;
+    case "buy_pool1": return `<span class="badge free">دسته ۱ (واقعی)</span>`;
+    case "buy_pool2": return `<span class="badge free">دسته ۲ (واقعی)</span>`;
+    case "buy_pool1_fake": return `<span class="badge sold">دسته ۱ (کفتار/فیک)</span>`;
+    case "buy_pool2_fake": return `<span class="badge sold">دسته ۲ (کفتار/فیک)</span>`;
+    case "buy_test": return `<span class="badge info">خرید عکس تست</span>`;
+    case "sell": return `<span class="badge sold">فروش عکس</span>`;
+    case "buy_question": return `<span class="badge info">خرید سوال</span>`;
+    case "grade_question": return `<span class="badge free">نمره سوال</span>`;
+    case "sell_question": return `<span class="badge sold">فروش سوال</span>`;
+    default: return `<span class="badge">${escapeHtml(ev.type_label || ev.type || "—")}</span>`;
+  }
+}
+
+function eventDetailText(ev, classes) {
+  const clsName = ev.class_index != null ? (classes[ev.class_index] || `دسته ${ev.class_index + 1}`) : "";
+  if (ev.is_fake) {
+    return ev.note || "کفتار (فیک — بدون آموزش)";
+  }
+  if (ev.type === "buy_test") {
+    const parts = ["عکس تست"];
+    if (clsName) parts.push(clsName);
+    if (ev.note) parts.push(ev.note);
+    return parts.join(" · ");
+  }
+  if (ev.category === "question") {
+    return ev.note || ev.type_label || "سوال";
+  }
+  const parts = [];
+  if (clsName) parts.push(clsName);
+  if (ev.note && ev.note !== "خرید سفارشی") parts.push(ev.note);
+  return parts.join(" · ") || "—";
+}
+
+function eventMediaCell(ev) {
+  if (ev.image_url) {
+    return `<img class="event-thumb" src="${escapeHtml(ev.image_url)}" alt="" loading="lazy" />`;
+  }
+  if (ev.type === "buy_question") return `<span class="event-icon buy_question">سوال</span>`;
+  if (ev.type === "grade_question") return `<span class="event-icon grade_question">نمره</span>`;
+  if (ev.type === "sell_question") return `<span class="event-icon sell_question">فروش</span>`;
+  return `<span class="event-icon">—</span>`;
+}
+
 function renderBoughtPhotos() {
-  const q = (state.boughtSearch || "").trim();
-  const items = (state.compHoldings || []).filter((h) => !q || String(h.photo_number).includes(q) || String(h.group_id || "").includes(q));
+  const classes = state.comp?.classes || ["روباه", "راکون", "پاندای قرمز"];
+  const q = toEn((state.boughtSearch || "").trim()).toLowerCase();
+  const typeFilter = state.boughtTypeFilter || "";
+  const groupFilter = state.boughtGroupFilter || "";
+  const allEvents = state.compEvents || [];
+
+  const filtered = allEvents.filter((ev) => {
+    if (typeFilter) {
+      if (typeFilter === "photo_buy") {
+        if (ev.category !== "photo_buy") return false;
+      } else if (typeFilter === "question") {
+        if (ev.category !== "question") return false;
+      } else if (ev.type !== typeFilter) {
+        return false;
+      }
+    }
+    if (groupFilter && ev.group_id !== groupFilter) return false;
+    if (q) {
+      const hay = toEn([
+        ev.group_id,
+        ev.item_number,
+        ev.item_label,
+        ev.type_label,
+        ev.note,
+        eventDetailText(ev, classes),
+      ].join(" ")).toLowerCase();
+      if (!hay.includes(q)) return false;
+    }
+    return true;
+  });
+
+  const sortKey = state.boughtSortKey || "id";
+  const sortDir = state.boughtSortDir === "asc" ? 1 : -1;
+  const sorted = [...filtered].sort((a, b) => {
+    let cmp = 0;
+    if (sortKey === "id" || sortKey === "item_number" || sortKey === "price" || sortKey === "cash_delta" || sortKey === "balance_after") {
+      cmp = (Number(a[sortKey] || 0) - Number(b[sortKey] || 0)) * sortDir;
+    } else if (sortKey === "group_id") {
+      cmp = String(a.group_id || "").localeCompare(String(b.group_id || ""), undefined, { numeric: true, sensitivity: "base" }) * sortDir;
+    } else if (sortKey === "type_label") {
+      cmp = String(a.type_label || "").localeCompare(String(b.type_label || ""), "fa") * sortDir;
+    } else if (sortKey === "detail") {
+      cmp = eventDetailText(a, classes).localeCompare(eventDetailText(b, classes), "fa", { numeric: true }) * sortDir;
+    }
+    return cmp || (Number(b.id || 0) - Number(a.id || 0));
+  });
+
+  const limit = state.boughtLimit > 0 ? state.boughtLimit : sorted.length;
+  const visible = sorted.slice(0, limit);
+
+  if ($("#bought-summary")) {
+    const photoBuys = filtered.filter((e) => e.category === "photo_buy").length;
+    const questionEvs = filtered.filter((e) => e.category === "question").length;
+    const sells = filtered.filter((e) => e.type === "sell").length;
+    $("#bought-summary").textContent =
+      `نمایش ${toFa(visible.length)} از ${toFa(filtered.length)} اتفاق (کل: ${toFa(allEvents.length)}) · ` +
+      `خرید عکس: ${toFa(photoBuys)} · سوال و نمره: ${toFa(questionEvs)} · فروش عکس: ${toFa(sells)}`;
+  }
+
+  const thSort = (key, label) => {
+    const isActive = sortKey === key;
+    const ind = isActive ? (state.boughtSortDir === "asc" ? "▲" : "▼") : "⇅";
+    return `<th class="sort-th${isActive ? " active" : ""}" data-sort-key="${key}">${label}<span class="sort-ind">${ind}</span></th>`;
+  };
+
   $("#bought-table").innerHTML = `
-    <thead><tr><th>شماره</th><th>عکس</th><th>تعداد</th><th>ارزش کل</th><th>مالک</th><th>دسته</th></tr></thead>
-    <tbody>${items.map((h) => `<tr>
-      <td>${toFa(h.photo_number)}</td>
-      <td><img src="/api/competition/photos/${h.photo_number}/image" alt="" style="width:56px;height:56px;object-fit:cover;border-radius:10px" /></td>
-      <td>${toFa(h.quantity)}</td>
-      <td>${toFa(Math.round(h.total_paid))}</td>
-      <td>${escapeHtml(h.group_id || "—")}</td><td>${toFa(h.class_index + 1)}</td>
-    </tr>`).join("") || `<tr><td colspan="6">هنوز عکسی خریده نشده.</td></tr>`}</tbody>`;
+    <thead><tr>
+      ${thSort("item_number", "شماره / مورد")}
+      <th>تصویر / نماد</th>
+      ${thSort("type_label", "نوع اتفاق")}
+      ${thSort("detail", "دسته / جزئیات")}
+      ${thSort("price", "مبلغ / نمره")}
+      ${thSort("balance_after", "موجودی بعد")}
+      ${thSort("group_id", "تیم")}
+      ${thSort("id", "زمان")}
+    </tr></thead>
+    <tbody>${visible.map((ev) => {
+      const detail = eventDetailText(ev, classes);
+      const amount = Math.round(Number(ev.price || 0) * 10) / 10;
+      const isPositive = Number(ev.cash_delta || 0) > 0;
+      const amountText = amount === 0 ? "۰" : `${isPositive ? "+" : "-"}${toFa(amount)}`;
+      const amountClass = amount === 0 ? "" : (isPositive ? "delta-pos" : "delta-neg");
+      return `<tr>
+        <td><b>${escapeHtml(toFa(ev.item_label || `#${ev.item_number}`))}</b></td>
+        <td>${eventMediaCell(ev)}</td>
+        <td>${eventTypeBadge(ev)}</td>
+        <td>${escapeHtml(detail)}</td>
+        <td><span class="${amountClass}">${amountText}</span></td>
+        <td>${toFa(Math.round(ev.balance_after || 0))}</td>
+        <td><b>${escapeHtml(ev.group_id || "—")}</b></td>
+        <td>${fmtLocal(ev.created_at)}</td>
+      </tr>`;
+    }).join("") || `<tr><td colspan="8">اتفاقی با این فیلتر پیدا نشد.</td></tr>`}</tbody>`;
+
+  if ($("#bought-more-wrap")) {
+    const hasMore = sorted.length > visible.length;
+    $("#bought-more-wrap").hidden = !hasMore;
+  }
 }
 
 async function loadTestset() {
@@ -279,6 +433,9 @@ function renderLedger(items) {
     if (t.type === "buy_pool1_fake") return `<span class="badge sold">دسته ۱ (کفتار/فیک)</span>`;
     if (t.type === "buy_pool2_fake") return `<span class="badge sold">دسته ۲ (کفتار/فیک)</span>`;
     if (t.type === "buy_test") return `<span class="badge">خرید عکس تست</span>`;
+    if (t.type === "buy_question") return `<span class="badge free">خرید سوال</span>`;
+    if (t.type === "grade_question") return `<span class="badge free">نمره سوال</span>`;
+    if (t.type === "sell_question") return `<span class="badge sold">فروش سوال</span>`;
     return `<span class="badge sold">فروش به بانک</span>`;
   };
   $("#ledger-table").innerHTML = `
@@ -466,6 +623,8 @@ $("#save-settings").addEventListener("click", async () => {
   body.append("default_photo_price", $("#set-price").value);
   if ($("#set-test-price")) body.append("test_photo_price", $("#set-test-price").value);
   body.append("sellback_rate", $("#set-sellback").value);
+  if ($("#set-question-price")) body.append("question_price", $("#set-question-price").value);
+  if ($("#set-max-questions")) body.append("max_active_questions", $("#set-max-questions").value);
   try {
     await api("/api/competition/settings", { method: "POST", body });
     await loadCompetition();
@@ -512,7 +671,64 @@ $("#photo-search").addEventListener("input", (e) => { state.photoSearch = e.targ
 if ($("#photo-class-filter")) $("#photo-class-filter").addEventListener("change", renderPhotos);
 if ($("#photo-view-mode")) $("#photo-view-mode").addEventListener("change", renderPhotos);
 $("#leader-search").addEventListener("input", (e) => { state.leaderSearch = e.target.value; renderLeaderboard(); });
-$("#bought-search").addEventListener("input", (e) => { state.boughtSearch = e.target.value; renderBoughtPhotos(); });
+$("#bought-search").addEventListener("input", (e) => {
+  state.boughtSearch = e.target.value;
+  state.boughtLimit = 250;
+  renderBoughtPhotos();
+});
+if ($("#bought-type-filter")) {
+  $("#bought-type-filter").addEventListener("change", (e) => {
+    state.boughtTypeFilter = e.target.value;
+    state.boughtLimit = 250;
+    renderBoughtPhotos();
+  });
+}
+if ($("#bought-group-filter")) {
+  $("#bought-group-filter").addEventListener("change", (e) => {
+    state.boughtGroupFilter = e.target.value;
+    state.boughtLimit = 250;
+    renderBoughtPhotos();
+  });
+}
+if ($("#bought-sort")) {
+  $("#bought-sort").addEventListener("change", (e) => {
+    const [key, dir] = String(e.target.value || "id:desc").split(":");
+    state.boughtSortKey = key || "id";
+    state.boughtSortDir = dir === "asc" ? "asc" : "desc";
+    renderBoughtPhotos();
+  });
+}
+if ($("#bought-table")) {
+  $("#bought-table").addEventListener("click", (e) => {
+    const th = e.target.closest("th[data-sort-key]");
+    if (!th) return;
+    const key = th.dataset.sortKey;
+    if (state.boughtSortKey === key) {
+      state.boughtSortDir = state.boughtSortDir === "asc" ? "desc" : "asc";
+    } else {
+      state.boughtSortKey = key;
+      state.boughtSortDir = (key === "group_id" || key === "type_label" || key === "detail" || key === "item_number") ? "asc" : "desc";
+    }
+    const sortSel = $("#bought-sort");
+    const val = `${state.boughtSortKey}:${state.boughtSortDir}`;
+    if (sortSel && Array.from(sortSel.options).some((o) => o.value === val)) {
+      sortSel.value = val;
+    }
+    renderBoughtPhotos();
+  });
+}
+if ($("#bought-show-more")) {
+  $("#bought-show-more").addEventListener("click", () => {
+    state.boughtLimit = (state.boughtLimit || 250) + 250;
+    renderBoughtPhotos();
+  });
+}
+if ($("#bought-show-all")) {
+  $("#bought-show-all").addEventListener("click", () => {
+    state.boughtLimit = 0;
+    renderBoughtPhotos();
+  });
+}
 $("#create-team-btn").addEventListener("click", async () => {
   const err = $("#new-team-error");
   err.hidden = true;
@@ -788,6 +1004,7 @@ function renderAllChart(rows, metaText = "") {
       <text x="${padL - 8}" y="${y + 4}" text-anchor="end" font-size="11" fill="var(--dim)">${toFa(pct)}٪</text>`;
   }).join("");
 
+  const classes = state.comp?.classes || ["دسته ۱", "دسته ۲", "دسته ۳"];
   const bars = rows.map((r, idx) => {
     const pct = r.accuracy == null ? 0 : Math.round(r.accuracy * 1000) / 10;
     const h = Math.max(2, (pct / 100) * plotH);
@@ -795,7 +1012,14 @@ function renderAllChart(rows, metaText = "") {
     const y = padT + plotH - h;
     const color = pct >= 75 ? "var(--accent)" : pct >= 50 ? "var(--amber)" : "var(--red)";
     const photosLabel = r.photos_total == null ? "" : `${toFa(r.photos_total)} عکس`;
-    const tip = `${r.group_id} | دقت: ${pct}% (${r.correct ?? "?"}/${r.scored ?? "?"}) | عکس‌ها: ${r.photos_total ?? "?"}`;
+    const cpcTip = Array.isArray(r.correct_per_class)
+      ? " | درست هر دسته: " + r.correct_per_class.map((c, i) => {
+          const name = classes[i] || `دسته ${i + 1}`;
+          const tot = Array.isArray(r.scored_per_class) && r.scored_per_class[i] != null ? `/${r.scored_per_class[i]}` : "";
+          return `${name}: ${c}${tot}`;
+        }).join("، ")
+      : "";
+    const tip = `${r.group_id} | دقت: ${pct}% (${r.correct ?? "?"}/${r.scored ?? "?"}) | عکس‌ها: ${r.photos_total ?? "?"}${cpcTip}`;
     return `<g class="chart-bar">
       <title>${escapeHtml(tip)}</title>
       <rect x="${x}" y="${y}" width="${barW}" height="${h}" rx="6" fill="${color}" />
@@ -811,23 +1035,37 @@ function renderAllChart(rows, metaText = "") {
 function renderAllTable(rows) {
   const tbl = $("#all-table");
   if (!tbl) return;
+  const classes = state.comp?.classes || ["دسته ۱", "دسته ۲", "دسته ۳"];
+  const clsHeaders = classes
+    .map((c, i) => `<th>درست ${escapeHtml(c || `دسته ${i + 1}`)}</th>`)
+    .join("");
+  const colSpan = 7 + classes.length;
   tbl.innerHTML = `
-    <thead><tr><th>تیم</th><th>تعداد عکس</th><th>عکس هر دسته</th><th>مدل</th><th>دقت آموزش</th><th>درست / کل تست</th><th>دقت تست</th></tr></thead>
+    <thead><tr><th>تیم</th><th>تعداد عکس</th><th>عکس هر دسته</th><th>مدل</th><th>دقت آموزش</th>${clsHeaders}<th>درست / کل تست</th><th>دقت تست</th></tr></thead>
     <tbody>${(rows || []).map((r) => {
       const pct = r.accuracy == null ? "—" : `${toFa(Math.round(r.accuracy * 1000) / 10)}٪`;
       const perCls = Array.isArray(r.per_class) ? r.per_class.map((c) => toFa(c)).join(" / ") : "—";
       const trainAcc = r.train_acc == null ? "—" : `${toFa(Math.round(r.train_acc * 100))}٪`;
       const score = r.scored ? `${toFa(r.correct || 0)} / ${toFa(r.scored)}` : "—";
+      const cpc = Array.isArray(r.correct_per_class) ? r.correct_per_class : null;
+      const spc = Array.isArray(r.scored_per_class) ? r.scored_per_class : null;
+      const clsCells = classes.map((_, i) => {
+        if (!cpc || cpc[i] == null) return `<td>—</td>`;
+        const cVal = toFa(cpc[i]);
+        const sVal = spc && spc[i] ? ` / ${toFa(spc[i])}` : "";
+        return `<td>${cVal}${sVal}</td>`;
+      }).join("");
       return `<tr>
         <td><b>${escapeHtml(r.group_id)}</b></td>
         <td>${r.photos_total == null ? "—" : toFa(r.photos_total)}</td>
         <td>${perCls}</td>
         <td>${escapeHtml(r.arch_label || r.arch || "—")}</td>
         <td>${trainAcc}</td>
+        ${clsCells}
         <td>${score}</td>
         <td><b>${pct}</b></td>
       </tr>`;
-    }).join("") || `<tr><td colspan="7">هنوز تستی برای نمایش وجود ندارد.</td></tr>`}</tbody>`;
+    }).join("") || `<tr><td colspan="${colSpan}">هنوز تستی برای نمایش وجود ندارد.</td></tr>`}</tbody>`;
 }
 
 async function loadAllRunChart() {
@@ -855,12 +1093,25 @@ async function loadAllRunChart() {
   } catch (_) {}
   const fallback = (state.compGroups || [])
     .filter((g) => g.best_accuracy != null)
-    .map((g) => ({
-      group_id: g.id,
-      photos_total: g.holdings_count,
-      accuracy: g.best_accuracy,
-      arch_label: "آخرین تست ثبت‌شده",
-    }));
+    .map((g) => {
+      const perClass = [0, 0, 0];
+      for (const h of g.holdings || []) {
+        if (h.class_index >= 0 && h.class_index < 3) {
+          perClass[h.class_index] += Number(h.quantity || 0);
+        }
+      }
+      return {
+        group_id: g.id,
+        photos_total: g.holdings_count,
+        per_class: perClass,
+        correct: g.best_correct,
+        scored: g.best_scored,
+        correct_per_class: g.best_correct_per_class,
+        scored_per_class: g.best_scored_per_class,
+        accuracy: g.best_accuracy,
+        arch_label: "آخرین تست ثبت‌شده",
+      };
+    });
   renderAllChart(fallback, fallback.length ? `${toFa(fallback.length)} تیم دارای سابقهٔ تست` : "");
   renderAllTable(fallback);
 }
@@ -959,3 +1210,139 @@ $("#run-all-btn").addEventListener("click", async () => {
     alert(ex.message);
   }
 });
+
+// ---------------- خرید سوال و نمره‌دهی مصحح ----------------
+async function loadGroupQuestions() {
+  const sel = $("#q-group");
+  if (!sel || !sel.value) return;
+  try {
+    const data = await api(`/api/competition/groups/${encodeURIComponent(sel.value)}/questions`);
+    const maxQ = data.max_active_questions ?? 3;
+    const active = data.active || [];
+    const graded = data.graded || [];
+    const rate = data.sellback_rate ?? 0.8;
+
+    if ($("#q-team-status")) {
+      const fullBadge = active.length >= maxQ ? " (سقف پر شده)" : "";
+      $("#q-team-status").textContent =
+        `تیم ${data.group} · موجودی: ${toFa(Math.round(data.cash))} · سوال فعال: ${toFa(active.length)} از ${toFa(maxQ)}${fullBadge} · مجموع نمره سوال‌ها: ${toFa(Math.round(data.total_score * 10) / 10)}`;
+    }
+    if ($("#q-active-summary")) {
+      $("#q-active-summary").textContent = active.length
+        ? `${toFa(active.length)} سوال فعال در انتظار مصحح (حداکثر همزمان: ${toFa(maxQ)})`
+        : `این تیم الان سوال فعالی ندارد (ظرفیت: ${toFa(maxQ)} سوال همزمان).`;
+    }
+    if ($("#q-active-list")) {
+      $("#q-active-list").innerHTML = active.map((q) => {
+        const refund = Math.round(q.bought_price * rate * 10) / 10;
+        return `<div class="q-item" data-qid="${q.id}">
+          <div class="q-item-head">
+            <b>سوال #${toFa(q.question_number)}</b>
+            <span class="badge free">فعال · قیمت خرید: ${toFa(Math.round(q.bought_price))}</span>
+          </div>
+          <div class="q-item-meta">زمان خرید: ${fmtLocal(q.bought_at)}</div>
+          <div class="q-item-actions">
+            <input class="q-score-input" type="number" min="0" step="0.5" placeholder="نمره مصحح" />
+            <button class="primary q-grade-btn" type="button" data-qid="${q.id}">ثبت نمره</button>
+            <button class="ghost-btn danger q-sell-btn" type="button" data-qid="${q.id}">فروش و حذف (+${toFa(refund)})</button>
+          </div>
+        </div>`;
+      }).join("") || "";
+    }
+    if ($("#q-history-table")) {
+      $("#q-history-table").innerHTML = `
+        <thead><tr><th>شماره سوال</th><th>وضعیت</th><th>قیمت خرید</th><th>نمره مصحح</th><th>زمان خرید</th><th>زمان نمره‌دهی</th></tr></thead>
+        <tbody>${[...active, ...graded].map((q) => `<tr>
+          <td>#${toFa(q.question_number)}</td>
+          <td>${q.status === "active"
+            ? `<span class="badge free">فعال</span>`
+            : `<span class="badge">نمره‌داده‌شده</span>`}</td>
+          <td>${toFa(Math.round(q.bought_price))}</td>
+          <td>${q.score == null ? "—" : `<b>${toFa(q.score)}</b>`}</td>
+          <td>${fmtLocal(q.bought_at)}</td>
+          <td>${q.graded_at ? fmtLocal(q.graded_at) : "—"}</td>
+        </tr>`).join("") || `<tr><td colspan="6">این تیم هنوز سوالی نخریده است.</td></tr>`}</tbody>`;
+    }
+  } catch (ex) {
+    if ($("#q-active-summary")) $("#q-active-summary").textContent = ex.message;
+  }
+}
+
+if ($("#q-group")) {
+  $("#q-group").addEventListener("change", () => {
+    if ($("#q-error")) $("#q-error").hidden = true;
+    if ($("#q-msg")) $("#q-msg").textContent = "";
+    loadGroupQuestions();
+  });
+}
+
+if ($("#q-buy-btn")) {
+  $("#q-buy-btn").addEventListener("click", async () => {
+    const err = $("#q-error");
+    err.hidden = true;
+    $("#q-msg").textContent = "";
+    const body = new FormData();
+    body.append("group_id", $("#q-group").value);
+    body.append("numbers", $("#q-numbers").value);
+    if ($("#q-price").value) body.append("price", $("#q-price").value);
+    try {
+      const data = await api("/api/competition/questions/buy", { method: "POST", body });
+      const numsText = (data.bought || []).map((q) => `#${toFa(q.question_number)}`).join("، ");
+      $("#q-msg").textContent =
+        `${toFa(data.bought.length)} سوال خریداری شد (${numsText}) · مجموع ${toFa(Math.round(data.total))} · موجودی بعد ${toFa(Math.round(data.cash_after))}`;
+      $("#q-numbers").value = "";
+      await loadCompetition();
+    } catch (ex) {
+      err.hidden = false;
+      err.textContent = ex.message;
+    }
+  });
+}
+
+if ($("#q-active-list")) {
+  $("#q-active-list").addEventListener("click", async (e) => {
+    const gradeBtn = e.target.closest(".q-grade-btn");
+    const sellBtn = e.target.closest(".q-sell-btn");
+    const err = $("#q-error");
+    err.hidden = true;
+    if (gradeBtn) {
+      const card = gradeBtn.closest(".q-item");
+      const scoreInput = card?.querySelector(".q-score-input");
+      const rawScore = (scoreInput?.value ?? "").trim();
+      if (rawScore === "" || Number(rawScore) < 0 || Number.isNaN(Number(rawScore))) {
+        err.hidden = false;
+        err.textContent = "نمره معتبر (۰ یا بیشتر) وارد کن.";
+        return;
+      }
+      gradeBtn.disabled = true;
+      try {
+        const body = new FormData();
+        body.append("score", rawScore);
+        const data = await api(`/api/competition/questions/${gradeBtn.dataset.qid}/grade`, { method: "POST", body });
+        $("#q-msg").textContent =
+          `سوال #${toFa(data.question_number)} با نمره ${toFa(data.score)} ثبت شد · موجودی بعد ${toFa(Math.round(data.cash_after))}`;
+        await loadCompetition();
+      } catch (ex) {
+        err.hidden = false;
+        err.textContent = ex.message;
+      } finally {
+        gradeBtn.disabled = false;
+      }
+      return;
+    }
+    if (sellBtn) {
+      sellBtn.disabled = true;
+      try {
+        const data = await api(`/api/competition/questions/${sellBtn.dataset.qid}/sell`, { method: "POST" });
+        $("#q-msg").textContent =
+          `سوال #${toFa(data.question_number)} فروخته و حذف شد · بازگشت ${toFa(Math.round(data.refund * 10) / 10)} · موجودی بعد ${toFa(Math.round(data.cash_after))}`;
+        await loadCompetition();
+      } catch (ex) {
+        err.hidden = false;
+        err.textContent = ex.message;
+      } finally {
+        sellBtn.disabled = false;
+      }
+    }
+  });
+}

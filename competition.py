@@ -18,6 +18,7 @@ from __future__ import annotations
 
 import contextlib
 import json
+import math
 import random
 import re
 import shutil
@@ -25,6 +26,7 @@ import sqlite3
 import threading
 from datetime import datetime, timezone
 from pathlib import Path
+from urllib.parse import quote
 
 from model_engine import SUPPORTED_EXTS, list_images
 from photo_pools import POOLS, fake_photo_file, get_pool_spec, photo_pool_tag
@@ -49,6 +51,8 @@ DEFAULT_SETTINGS = {
     "pool2_price": "40",
     "test_photo_price": "100",
     "sellback_rate": "0.8",
+    "question_price": "10",
+    "max_active_questions": "3",
 }
 
 _lock = threading.Lock()
@@ -139,6 +143,7 @@ def init_db() -> None:
                 predicted_index INTEGER,
                 truth INTEGER,
                 confidence REAL);
+            CREATE INDEX IF NOT EXISTS idx_test_run_items_run_id ON test_run_items(run_id);
             CREATE TABLE IF NOT EXISTS holdings (
                 id INTEGER PRIMARY KEY AUTOINCREMENT,
                 group_id TEXT NOT NULL,
@@ -166,6 +171,15 @@ def init_db() -> None:
                 UNIQUE(group_id, pool_id, slot));
             CREATE TABLE IF NOT EXISTS deleted_groups (
                 id TEXT PRIMARY KEY, deleted_at TEXT NOT NULL);
+            CREATE TABLE IF NOT EXISTS questions (
+                id INTEGER PRIMARY KEY AUTOINCREMENT,
+                group_id TEXT NOT NULL,
+                question_number INTEGER NOT NULL,
+                bought_price REAL NOT NULL,
+                status TEXT NOT NULL DEFAULT 'active',
+                score REAL,
+                bought_at TEXT NOT NULL,
+                graded_at TEXT);
             """
         )
         # مهاجرت دیتابیس‌های قدیمی: ستون‌های درست/دارای برچسب و دور آموزش را اضافه کن
@@ -217,6 +231,8 @@ def get_settings() -> dict:
         "pool2_price": float(out["pool2_price"]),
         "test_photo_price": float(out["test_photo_price"]),
         "sellback_rate": float(out["sellback_rate"]),
+        "question_price": float(out["question_price"]),
+        "max_active_questions": int(float(out["max_active_questions"])),
     }
 
 
@@ -230,16 +246,25 @@ def set_settings(**kwargs) -> dict:
         "pool2_price",
         "test_photo_price",
         "sellback_rate",
+        "question_price",
+        "max_active_questions",
     }
     parsed: dict[str, str] = {}
     for key, value in kwargs.items():
         if key not in allowed or value is None:
             continue
         num = float(value)
+        if not math.isfinite(num):
+            raise ValueError("مقدار نامعتبر است.")
         if key != "sellback_rate" and num < 0:
             raise ValueError("مقدار نمی‌تواند منفی باشد.")
         if key == "sellback_rate" and not (0.0 <= num <= 1.0):
             raise ValueError("نرخ فروش برگشتی باید بین ۰ تا ۱ باشد.")
+        if key == "max_active_questions":
+            if num != int(num):
+                raise ValueError("حداکثر تعداد سوال همزمان باید عدد صحیح باشد.")
+            parsed[key] = str(int(num))
+            continue
         parsed[key] = str(num)
     with _lock, _connect() as conn:
         for key, value in parsed.items():
@@ -383,6 +408,7 @@ def delete_group(group_id: str) -> dict:
         conn.execute("DELETE FROM holdings WHERE group_id=?", (gid,))
         conn.execute("DELETE FROM bought_test_photos WHERE group_id=?", (gid,))
         conn.execute("DELETE FROM pool_draws WHERE group_id=?", (gid,))
+        conn.execute("DELETE FROM questions WHERE group_id=?", (gid,))
         conn.execute(
             "DELETE FROM test_run_items WHERE run_id IN "
             "(SELECT id FROM test_runs WHERE group_id=?)", (gid,))
@@ -500,13 +526,9 @@ def list_bought_test_photos(group_id: str) -> list[dict]:
 
 
 def class_for_number(number: int) -> int | None:
-    """دسته واقعی عکس از روی شماره‌اش: ۱–۴۰ روباه (۰)، ۴۱–۸۰ راکون (۱)، ۸۱–۱۲۰ پاندای قرمز (۲)."""
-    if 1 <= number <= 40:
-        return 0
-    if 41 <= number <= 80:
-        return 1
-    if 81 <= number <= 120:
-        return 2
+    """دسته واقعی عکس از روی شماره‌اش (پیمانه ۳): باقی‌مانده ۱ روباه (۰)، باقی‌مانده ۲ راکون (۱)، مضرب ۳ پاندای قرمز (۲)."""
+    if 1 <= number <= 120:
+        return (number - 1) % 3
     return None
 
 
@@ -1045,6 +1067,213 @@ def sell_photos(group_id: str, numbers_text: str) -> dict:
             "cash_after": cash, "sellback_rate": rate}
 
 
+def list_group_questions(group_id: str) -> dict:
+    """فهرست سوال‌های فعال و نمره‌داده‌شده یک تیم."""
+    init_db()
+    gid = validate_group_id(group_id)
+    settings = get_settings()
+    with _connect() as conn:
+        group = _group_row(conn, gid)
+        rows = conn.execute(
+            "SELECT * FROM questions WHERE group_id=? ORDER BY id DESC",
+            (gid,),
+        ).fetchall()
+    active = []
+    graded = []
+    for r in rows:
+        item = {
+            "id": int(r["id"]),
+            "group_id": r["group_id"],
+            "question_number": int(r["question_number"]),
+            "bought_price": float(r["bought_price"]),
+            "status": r["status"],
+            "score": float(r["score"]) if r["score"] is not None else None,
+            "bought_at": r["bought_at"],
+            "graded_at": r["graded_at"],
+        }
+        if item["status"] == "active":
+            active.append(item)
+        else:
+            graded.append(item)
+    return {
+        "group": gid,
+        "cash": float(group["cash"]),
+        "question_price": settings["question_price"],
+        "sellback_rate": settings["sellback_rate"],
+        "max_active_questions": int(settings["max_active_questions"]),
+        "active_count": len(active),
+        "graded_count": len(graded),
+        "total_score": sum(float(q["score"] or 0) for q in graded),
+        "active": active,
+        "graded": graded,
+    }
+
+
+def buy_questions(
+    group_id: str,
+    numbers_text: str = "",
+    price_override: float | None = None,
+) -> dict:
+    """خرید سوال برای یک تیم با رعایت سقف سوال‌های فعال همزمان."""
+    gid = validate_group_id(group_id)
+    init_db()
+    settings = get_settings()
+    unit_price = (
+        float(price_override)
+        if price_override is not None
+        else settings["question_price"]
+    )
+    if not math.isfinite(unit_price) or unit_price < 0:
+        raise ValueError("قیمت سوال نمی‌تواند منفی یا نامعتبر باشد.")
+    max_active = int(settings["max_active_questions"])
+    raw_text = str(numbers_text or "").strip()
+
+    with _lock, _connect() as conn:
+        group = _group_row(conn, gid)
+        active_rows = conn.execute(
+            "SELECT question_number FROM questions WHERE group_id=? AND status='active'",
+            (gid,),
+        ).fetchall()
+        active_numbers = {int(r["question_number"]) for r in active_rows}
+        active_count = len(active_rows)
+
+        if raw_text:
+            numbers = parse_numbers(raw_text)
+            if not numbers:
+                raise ValueError("شماره سوال نامعتبر است.")
+            for num in numbers:
+                if num in active_numbers:
+                    raise ValueError(
+                        f"سوال شماره {num} هم‌اکنون در سوال‌های فعال این تیم است."
+                    )
+        else:
+            max_num = conn.execute(
+                "SELECT COALESCE(MAX(question_number), 0) FROM questions WHERE group_id=?",
+                (gid,),
+            ).fetchone()[0]
+            numbers = [int(max_num) + 1]
+
+        if active_count + len(numbers) > max_active:
+            raise ValueError(
+                f"هر تیم همزمان حداکثر {max_active} سوال فعال می‌تواند داشته باشد "
+                f"(تعداد فعال فعلی: {active_count})."
+            )
+
+        total = unit_price * len(numbers)
+        cash = float(group["cash"])
+        if cash < total:
+            raise ValueError(
+                f"موجودی گروه {cash:.0f} است ولی مجموع خرید {total:.0f} است."
+            )
+
+        now = _now()
+        bought = []
+        for num in numbers:
+            cash -= unit_price
+            cur = conn.execute(
+                "INSERT INTO questions(group_id, question_number, bought_price, "
+                "status, bought_at) VALUES(?, ?, ?, 'active', ?)",
+                (gid, num, unit_price, now),
+            )
+            qid = int(cur.lastrowid)
+            conn.execute("UPDATE groups SET cash=? WHERE id=?", (cash, gid))
+            conn.execute(
+                "INSERT INTO transactions(group_id, photo_number, type, price, "
+                "balance_after, note, created_at) VALUES(?, ?, 'buy_question', ?, ?, ?, ?)",
+                (gid, num, unit_price, cash, f"خرید سوال #{num}", now),
+            )
+            bought.append({
+                "id": qid,
+                "group_id": gid,
+                "question_number": num,
+                "bought_price": unit_price,
+                "status": "active",
+                "bought_at": now,
+            })
+
+    return {
+        "group": gid,
+        "bought": bought,
+        "total": total,
+        "cash_after": cash,
+        "active_count": active_count + len(bought),
+        "max_active_questions": max_active,
+    }
+
+
+def grade_question(question_id: int, score: float) -> dict:
+    """ثبت نمره مصحح برای یک سوال فعال؛ نمره به موجودی تیم اضافه می‌شود و ظرفیت آزاد می‌شود."""
+    score_val = float(score)
+    if not math.isfinite(score_val) or score_val < 0:
+        raise ValueError("نمره نمی‌تواند منفی یا نامعتبر باشد.")
+    init_db()
+    with _lock, _connect() as conn:
+        row = conn.execute(
+            "SELECT * FROM questions WHERE id=?", (int(question_id),)
+        ).fetchone()
+        if row is None:
+            raise ValueError("سوال پیدا نشد.")
+        if row["status"] != "active":
+            raise ValueError("این سوال قبلاً نمره‌دهی شده است.")
+        gid = row["group_id"]
+        group = _group_row(conn, gid)
+        cash = float(group["cash"]) + score_val
+        qnum = int(row["question_number"])
+        now = _now()
+        conn.execute(
+            "UPDATE questions SET status='graded', score=?, graded_at=? WHERE id=?",
+            (score_val, now, int(question_id)),
+        )
+        conn.execute("UPDATE groups SET cash=? WHERE id=?", (cash, gid))
+        conn.execute(
+            "INSERT INTO transactions(group_id, photo_number, type, price, "
+            "balance_after, note, created_at) VALUES(?, ?, 'grade_question', ?, ?, ?, ?)",
+            (gid, qnum, score_val, cash, f"نمره مصحح به سوال #{qnum}: {score_val:g}", now),
+        )
+    return {
+        "id": int(question_id),
+        "group": gid,
+        "question_number": qnum,
+        "score": score_val,
+        "cash_after": cash,
+    }
+
+
+def sell_question(question_id: int) -> dict:
+    """فروش سوال فعال به بانک با نرخ sellback_rate و حذف کامل آن سوال."""
+    init_db()
+    settings = get_settings()
+    rate = settings["sellback_rate"]
+    with _lock, _connect() as conn:
+        row = conn.execute(
+            "SELECT * FROM questions WHERE id=?", (int(question_id),)
+        ).fetchone()
+        if row is None:
+            raise ValueError("سوال پیدا نشد.")
+        if row["status"] != "active":
+            raise ValueError("فقط سوال‌های فعال قابل فروش و حذف هستند.")
+        gid = row["group_id"]
+        group = _group_row(conn, gid)
+        refund = float(row["bought_price"] or 0) * rate
+        cash = float(group["cash"]) + refund
+        qnum = int(row["question_number"])
+        conn.execute("DELETE FROM questions WHERE id=?", (int(question_id),))
+        conn.execute("UPDATE groups SET cash=? WHERE id=?", (cash, gid))
+        conn.execute(
+            "INSERT INTO transactions(group_id, photo_number, type, price, "
+            "balance_after, note, created_at) VALUES(?, ?, 'sell_question', ?, ?, ?, ?)",
+            (gid, qnum, refund, cash, f"فروش و حذف سوال #{qnum}", _now()),
+        )
+    return {
+        "deleted": int(question_id),
+        "group": gid,
+        "question_number": qnum,
+        "refund": refund,
+        "cash_after": cash,
+        "sellback_rate": rate,
+    }
+
+
 def group_portfolio(group_id: str) -> dict:
     init_db()
     gid = validate_group_id(group_id)
@@ -1071,8 +1300,37 @@ def group_portfolio(group_id: str) -> dict:
             "WHERE group_id=? AND type='sell'", (group["id"],)
         ).fetchone()[0]
         run = conn.execute(
-            "SELECT accuracy FROM test_runs WHERE group_id=? AND accuracy IS NOT NULL "
+            "SELECT id, accuracy, correct, scored FROM test_runs "
+            "WHERE group_id=? AND accuracy IS NOT NULL "
             "ORDER BY id DESC LIMIT 1", (group["id"],)
+        ).fetchone()
+        best_correct_per_class = None
+        best_scored_per_class = None
+        if run:
+            rows_cls = conn.execute(
+                "SELECT truth, COUNT(*) AS s, "
+                "SUM(CASE WHEN predicted_index = truth THEN 1 ELSE 0 END) AS c "
+                "FROM test_run_items "
+                "WHERE run_id=? AND truth IN (0, 1, 2) AND predicted_index >= 0 "
+                "GROUP BY truth",
+                (run["id"],),
+            ).fetchall()
+            if rows_cls:
+                cpc = [0, 0, 0]
+                spc = [0, 0, 0]
+                for rc in rows_cls:
+                    idx = int(rc["truth"])
+                    spc[idx] = int(rc["s"] or 0)
+                    cpc[idx] = int(rc["c"] or 0)
+                best_correct_per_class = cpc
+                best_scored_per_class = spc
+        q_row = conn.execute(
+            "SELECT "
+            "SUM(CASE WHEN status='active' THEN 1 ELSE 0 END) AS active_cnt, "
+            "SUM(CASE WHEN status='graded' THEN 1 ELSE 0 END) AS graded_cnt, "
+            "COALESCE(SUM(CASE WHEN status='graded' THEN score ELSE 0 END), 0) AS score_sum "
+            "FROM questions WHERE group_id=?",
+            (group["id"],),
         ).fetchone()
     holdings = [dict(h) for h in holdings]
     holdings_count = sum(int(h["quantity"]) for h in holdings)
@@ -1086,6 +1344,13 @@ def group_portfolio(group_id: str) -> dict:
         "net_worth": float(group["cash"]) + holdings_value,
         "total_spent": float(spent), "total_earned_sell": float(earned),
         "best_accuracy": float(run["accuracy"]) if run else None,
+        "best_correct": int(run["correct"] or 0) if run else None,
+        "best_scored": int(run["scored"] or 0) if run else None,
+        "best_correct_per_class": best_correct_per_class,
+        "best_scored_per_class": best_scored_per_class,
+        "active_questions_count": int(q_row["active_cnt"] or 0),
+        "graded_questions_count": int(q_row["graded_cnt"] or 0),
+        "question_score_total": float(q_row["score_sum"] or 0),
         "ledger": [dict(r) for r in ledger],
     }
 
@@ -1115,6 +1380,113 @@ def ledger(group_id: str | None = None, limit: int = 200) -> list[dict]:
                 "SELECT * FROM transactions ORDER BY id DESC LIMIT ?", (limit,)
             ).fetchall()
     return [dict(r) for r in rows]
+
+
+_EVENT_SPECS: dict[str, tuple[str, str, int]] = {
+    "buy": ("photo_buy", "خرید سفارشی", -1),
+    "buy_pool1": ("photo_buy", "دسته ۱ (تصادفی · واقعی)", -1),
+    "buy_pool1_fake": ("photo_buy", "دسته ۱ (تصادفی · کفتار/فیک)", -1),
+    "buy_pool2": ("photo_buy", "دسته ۲ (تصادفی · واقعی)", -1),
+    "buy_pool2_fake": ("photo_buy", "دسته ۲ (تصادفی · کفتار/فیک)", -1),
+    "buy_test": ("photo_buy", "خرید عکس تست", -1),
+    "sell": ("photo_sell", "فروش عکس به بانک", 1),
+    "buy_question": ("question", "خرید سوال", -1),
+    "grade_question": ("question", "نمره سوال", 1),
+    "sell_question": ("question", "فروش سوال", 1),
+}
+
+
+def list_all_events(group_id: str | None = None, limit: int | None = None) -> list[dict]:
+    """همه رویدادها و تراکنش‌های مسابقه (خرید عکس سفارشی/تصادفی/تست، فروش، سوال و نمره)."""
+    init_db()
+    gid = validate_group_id(group_id) if group_id else None
+    with _connect() as conn:
+        sql = "SELECT * FROM transactions"
+        params: list = []
+        if gid:
+            sql += " WHERE group_id=?"
+            params.append(gid)
+        sql += " ORDER BY id DESC"
+        if limit is not None and int(limit) > 0:
+            sql += " LIMIT ?"
+            params.append(int(limit))
+        tx_rows = conn.execute(sql, params).fetchall()
+        photo_rows = conn.execute("SELECT number, class_index, filename FROM photos").fetchall()
+        fake_rows = conn.execute(
+            "SELECT group_id, pool_id, slot, fake_file FROM pool_draws WHERE is_fake=1"
+        ).fetchall()
+
+    photos_map = {int(r["number"]): dict(r) for r in photo_rows}
+    fake_map = {
+        (r["group_id"], r["pool_id"], int(r["slot"])): r["fake_file"]
+        for r in fake_rows
+        if r["fake_file"]
+    }
+    test_catalog = list_test_catalog()
+    test_by_file = {item["file"]: item for item in test_catalog}
+    test_by_num = {int(item["number"]): item for item in test_catalog}
+
+    out: list[dict] = []
+    for r in tx_rows:
+        tx_type = r["type"]
+        category, type_label, sign = _EVENT_SPECS.get(tx_type, ("other", tx_type, 0))
+        num = int(r["photo_number"])
+        price = float(r["price"] or 0)
+        note = r["note"] or ""
+        tx_gid = r["group_id"]
+
+        class_index: int | None = None
+        image_url: str | None = None
+        is_fake = False
+        item_label = f"#{num}"
+
+        if tx_type in ("buy", "buy_pool1", "buy_pool2", "sell"):
+            class_index = class_for_number(num)
+            if class_index is None and num in photos_map:
+                class_index = int(photos_map[num]["class_index"])
+            if num in photos_map:
+                image_url = f"/api/competition/photos/{num}/image"
+            item_label = f"عکس #{num}"
+        elif tx_type in ("buy_pool1_fake", "buy_pool2_fake"):
+            pool_id = "pool1" if tx_type == "buy_pool1_fake" else "pool2"
+            fake_file = fake_map.get((tx_gid, pool_id, num))
+            if not fake_file and pool_id in POOLS:
+                slots = POOLS[pool_id].slots
+                if 1 <= num <= len(slots) and slots[num - 1].is_fake:
+                    fake_file = slots[num - 1].fake_file
+            if fake_file:
+                image_url = f"/api/competition/fake-photos/{quote(fake_file)}"
+            is_fake = True
+            item_label = f"جایگاه #{num}"
+        elif tx_type == "buy_test":
+            meta = test_by_file.get(note) or test_by_num.get(num) or {}
+            file_rel = meta.get("file") or note
+            if file_rel:
+                image_url = f"/api/competition/test-photos/image?file={quote(file_rel)}&test_set=test"
+            class_index = meta.get("class_index")
+            item_label = f"تست #{num}"
+        elif tx_type in ("buy_question", "grade_question", "sell_question"):
+            item_label = f"سوال #{num}"
+
+        out.append({
+            "id": int(r["id"]),
+            "group_id": tx_gid,
+            "type": tx_type,
+            "category": category,
+            "type_label": type_label,
+            "item_number": num,
+            "photo_number": num,
+            "item_label": item_label,
+            "class_index": class_index,
+            "is_fake": is_fake,
+            "image_url": image_url,
+            "price": price,
+            "cash_delta": price * sign,
+            "balance_after": float(r["balance_after"] or 0),
+            "note": note,
+            "created_at": r["created_at"],
+        })
+    return out
 
 
 def record_test_run(group_id: str | None, model: str, results: list[dict],

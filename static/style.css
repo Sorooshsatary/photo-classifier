@@ -415,7 +415,7 @@ h1 { margin: 0; font-size: 24px; font-weight: 900; line-height: 1.4; }
   color: var(--text); border-radius: var(--radius); padding: 10px 12px; font: inherit; text-align: right;
 }
 .comp-h { margin: 26px 0 10px; font-size: 18px; font-weight: 900; }
-#detail-group, #test-group, #buy-group, #buy-class, #run-group, #run-arch, #run-epochs, #all-arch, #all-epochs, #all-prefix, #epochs, #batch, #photo-search, #photo-class-filter, #photo-pool-filter, #photo-view-mode, #testset-set, #buy-test-group {
+#detail-group, #test-group, #buy-group, #buy-class, #run-group, #run-arch, #run-epochs, #all-arch, #all-epochs, #all-prefix, #epochs, #batch, #photo-search, #photo-class-filter, #photo-pool-filter, #photo-view-mode, #testset-set, #buy-test-group, #q-group {
   background: var(--surface); border: 1px solid var(--border); color: var(--text);
   border-radius: var(--radius); padding: 10px 12px; font: inherit;
 }
@@ -450,4 +450,136 @@ h1 { margin: 0; font-size: 24px; font-weight: 900; line-height: 1.4; }
 }
 .chart-bar:hover {
   opacity: 0.82;
+}
+
+/* بخش خرید سوال و نمره‌دهی مصحح */
+.q-active-list {
+  display: grid;
+  gap: 10px;
+  margin-top: 10px;
+}
+.q-item {
+  background: var(--surface-alt);
+  border: 1px solid var(--border);
+  border-radius: var(--radius);
+  padding: 12px;
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+.q-item-head {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  gap: 8px;
+  flex-wrap: wrap;
+}
+.q-item-head b {
+  font-size: 16px;
+  font-weight: 800;
+}
+.q-item-meta {
+  font-size: 12px;
+  color: var(--dim);
+}
+.q-item-actions {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex-wrap: wrap;
+}
+.q-score-input {
+  width: 120px;
+  background: var(--surface);
+  border: 1px solid var(--border);
+  color: var(--text);
+  border-radius: var(--radius);
+  padding: 8px 10px;
+  font: inherit;
+  text-align: right;
+}
+
+/* جدول همه خریدها و اتفاق‌ها */
+.bought-toolbar {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 10px;
+  align-items: center;
+}
+.bought-toolbar input {
+  flex: 1 1 240px;
+  width: auto;
+}
+.bought-toolbar select {
+  background: var(--surface);
+  border: 1px solid var(--border);
+  color: var(--text);
+  border-radius: var(--radius);
+  padding: 11px 12px;
+  font: inherit;
+  min-width: 165px;
+}
+.sort-th {
+  cursor: pointer;
+  user-select: none;
+  white-space: nowrap;
+}
+.sort-th:hover {
+  color: var(--text);
+}
+.sort-th.active {
+  color: var(--accent);
+  font-weight: 800;
+}
+.sort-ind {
+  display: inline-block;
+  margin-inline-start: 4px;
+  font-size: 10px;
+}
+.event-thumb {
+  width: 56px;
+  height: 56px;
+  object-fit: cover;
+  border-radius: 10px;
+  display: block;
+}
+.event-icon {
+  width: 56px;
+  height: 56px;
+  border-radius: 10px;
+  background: var(--surface-alt);
+  border: 1px solid var(--border);
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  font-size: 12px;
+  font-weight: 800;
+  color: var(--accent);
+  text-align: center;
+  padding: 4px;
+}
+.event-icon.sell,
+.event-icon.sell_question {
+  color: var(--red);
+}
+.event-icon.buy_question {
+  color: var(--amber);
+}
+.badge.info {
+  background: var(--surface-alt);
+  color: var(--amber);
+}
+.delta-pos {
+  color: var(--accent);
+  font-weight: 700;
+  font-variant-numeric: tabular-nums;
+  direction: ltr;
+  display: inline-block;
+}
+.delta-neg {
+  color: var(--red);
+  font-weight: 700;
+  font-variant-numeric: tabular-nums;
+  direction: ltr;
+  display: inline-block;
 }

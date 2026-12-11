@@ -7,7 +7,7 @@
     <link rel="preconnect" href="https://fonts.googleapis.com" />
     <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
     <link href="https://fonts.googleapis.com/css2?family=Vazirmatn:wght@400;500;700;800;900&display=swap" rel="stylesheet" />
-    <link rel="stylesheet" href="/style.css?v=8" />
+    <link rel="stylesheet" href="/style.css?v=10" />
   </head>
   <body>
     <header class="top">
@@ -26,8 +26,9 @@
 
     <nav class="tabs" role="tablist">
       <button class="tab on" data-tab="leader" type="button">جدول امتیاز</button>
-      <button class="tab" data-tab="bought" type="button">جدول عکس‌های خریده‌شده</button>
+      <button class="tab" data-tab="bought" type="button">جدول خریدها و اتفاق‌ها</button>
       <button class="tab" data-tab="buy" type="button">ثبت خرید</button>
+      <button class="tab" data-tab="questions" type="button">خرید سوال</button>
       <button class="tab" data-tab="photos" type="button">مجموعه عکس‌ها</button>
       <button class="tab" data-tab="testset" type="button">مجموعه تست</button>
       <button class="tab" data-tab="run" type="button">اجرای تست</button>
@@ -43,11 +44,49 @@
       </section>
 
       <section id="panel-bought" class="panel">
-        <div class="sheet-toolbar">
-          <input id="bought-search" type="search" placeholder="جستجو: شماره عکس، تیم..." />
+        <div class="sheet-toolbar bought-toolbar">
+          <input id="bought-search" type="search" placeholder="جستجو: تیم، شماره عکس/سوال، نوع اتفاق، توضیحات..." />
+          <select id="bought-type-filter" aria-label="فیلتر نوع اتفاق">
+            <option value="">همه اتفاق‌ها</option>
+            <option value="photo_buy">همه خریدهای عکس</option>
+            <option value="buy">خرید سفارشی</option>
+            <option value="buy_pool1">دسته ۱ — واقعی</option>
+            <option value="buy_pool1_fake">دسته ۱ — کفتار/فیک</option>
+            <option value="buy_pool2">دسته ۲ — واقعی</option>
+            <option value="buy_pool2_fake">دسته ۲ — کفتار/فیک</option>
+            <option value="buy_test">خرید عکس تست</option>
+            <option value="sell">فروش عکس به بانک</option>
+            <option value="question">همه اتفاق‌های سوال</option>
+            <option value="buy_question">خرید سوال</option>
+            <option value="grade_question">نمره سوال</option>
+            <option value="sell_question">فروش سوال</option>
+          </select>
+          <select id="bought-group-filter" aria-label="فیلتر تیم">
+            <option value="">همه تیم‌ها</option>
+          </select>
+          <select id="bought-sort" aria-label="مرتب‌سازی">
+            <option value="id:desc">مرتب‌سازی: جدیدترین (زمان ↓)</option>
+            <option value="id:asc">مرتب‌سازی: قدیمی‌ترین (زمان ↑)</option>
+            <option value="item_number:asc">شماره مورد (صعودی ↑)</option>
+            <option value="item_number:desc">شماره مورد (نزولی ↓)</option>
+            <option value="price:desc">مبلغ / نمره (بیشترین ↓)</option>
+            <option value="price:asc">مبلغ / نمره (کمترین ↑)</option>
+            <option value="cash_delta:desc">تغییر موجودی (بیشترین + ↓)</option>
+            <option value="balance_after:desc">موجودی بعد (بیشترین ↓)</option>
+            <option value="balance_after:asc">موجودی بعد (کمترین ↑)</option>
+            <option value="group_id:asc">تیم (الفبا ↑)</option>
+            <option value="group_id:desc">تیم (الفبا ↓)</option>
+            <option value="type_label:asc">نوع اتفاق (الفبا ↑)</option>
+            <option value="type_label:desc">نوع اتفاق (الفبا ↓)</option>
+          </select>
         </div>
+        <p class="summary" id="bought-summary"></p>
         <div class="sheet-wrap">
           <table class="sheet-table" id="bought-table" dir="rtl"></table>
+        </div>
+        <div class="row" id="bought-more-wrap" hidden>
+          <button id="bought-show-more" class="ghost-btn" type="button">نمایش ردیف‌های بیشتر</button>
+          <button id="bought-show-all" class="ghost-btn" type="button">نمایش همه</button>
         </div>
       </section>
 
@@ -98,6 +137,40 @@
           <p class="summary" id="buy-msg"></p>
         </div>
         <div class="album-grid" id="buy-draw-results" style="margin-top:16px"></div>
+      </section>
+
+      <section id="panel-questions" class="panel">
+        <div class="comp-grid">
+          <div class="class-card" style="min-height:0">
+            <h2>خرید سوال</h2>
+            <label class="comp-label">تیم
+              <select id="q-group"></select>
+            </label>
+            <p class="summary" id="q-team-status">در حال بارگذاری وضعیت تیم...</p>
+            <label class="comp-label">شماره سوال (مثلاً 5 یا 1, 3 — خالی = شماره بعدی)
+              <input id="q-numbers" type="text" placeholder="خالی = شماره خودکار بعدی" dir="ltr" style="text-align:left" />
+            </label>
+            <label class="comp-label" id="q-price-label">قیمت هر سوال (خالی = ۱۰)
+              <input id="q-price" type="number" min="0" step="1" placeholder="" />
+            </label>
+            <p class="error" id="q-error" hidden></p>
+            <p class="summary" id="q-msg"></p>
+            <div class="row">
+              <button id="q-buy-btn" class="primary" type="button">ثبت خرید سوال</button>
+            </div>
+          </div>
+
+          <div class="class-card" style="min-height:0">
+            <h2>سوال‌های فعال تیم (بخش مصحح)</h2>
+            <p class="summary" id="q-active-summary">در حال بارگذاری...</p>
+            <div class="q-active-list" id="q-active-list"></div>
+          </div>
+        </div>
+
+        <h2 class="comp-h">سوال‌های خریداری‌شده و نمره‌داده‌شده این تیم</h2>
+        <div class="sheet-wrap">
+          <table class="sheet-table" id="q-history-table" dir="rtl"></table>
+        </div>
       </section>
 
       <section id="panel-photos" class="panel">
@@ -188,6 +261,12 @@
             </label>
             <label class="comp-label">نرخ فروش برگشتی (۰ تا ۱)
               <input id="set-sellback" type="number" min="0" max="1" step="0.05" />
+            </label>
+            <label class="comp-label">قیمت خرید هر سوال
+              <input id="set-question-price" type="number" min="0" step="1" />
+            </label>
+            <label class="comp-label">حداکثر سوال فعال همزمان هر تیم
+              <input id="set-max-questions" type="number" min="0" step="1" />
             </label>
             <div class="row">
               <button id="save-settings" class="primary" type="button">ذخیره تنظیمات</button>
@@ -306,6 +385,6 @@
 
           </main>
 
-    <script src="/app.js?v=18"></script>
+    <script src="/app.js?v=21"></script>
   </body>
 </html>
